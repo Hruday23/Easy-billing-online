@@ -24,3 +24,9 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: white !important; }
+  .print-page { max-width: none !important; margin: 0 !important; border: 0 !important; box-shadow: none !important; }
+}
