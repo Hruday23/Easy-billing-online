@@ -12,11 +12,13 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+/** Application-wide metadata for browser tabs and search previews. */
 export const metadata: Metadata = {
   title: "Bharathi Prints",
   description: "Inventory and POS for Bharathi Prints",
 };
 
+/** Wraps every route with the project's fonts and global styles. */
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html

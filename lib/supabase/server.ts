@@ -1,6 +1,10 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 
+/**
+ * Creates a Supabase client for Server Components and Route Handlers.
+ * It reads and writes the session cookie through Next.js's cookie store.
+ */
 export async function createClient() {
   const cookieStore = await cookies();
 

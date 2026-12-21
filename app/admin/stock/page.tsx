@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { normalizeSareeId, formatINR } from "@/lib/format";
 
+/** Inventory row shape used by the stock list and edit controls. */
 type Saree = {
   id: string;
   name: string;
@@ -17,6 +18,7 @@ type Saree = {
 
 const FABRICS = ["Pure Cotton", "Georgette", "Chiffon", "Crepe", "Linen Cotton"];
 
+/** Provides searchable, paginated inventory and saree creation controls. */
 export default function StockPage() {
   const supabase = createClient();
   const [rows, setRows] = useState<Saree[]>([]);
@@ -28,6 +30,7 @@ export default function StockPage() {
   const [newCode, setNewCode] = useState("");
   const [form, setForm] = useState({ name: "", fabric: FABRICS[0], color_design: "", price: "", image_url: "", is_published: false });
 
+  /** Reloads a 50-row inventory page using the active filter and search. */
   async function load() {
     let query = supabase.from("sarees").select("id,name,fabric,color_design,price,image_url,status,is_published", { count: "exact" });
     if (filter !== "All") query = query.eq("status", filter.toLowerCase());
@@ -43,6 +46,7 @@ export default function StockPage() {
 
   useEffect(() => { load(); }, [filter, search, page]);
 
+  /** Inserts a new saree and displays the database-generated hang-tag code. */
   async function createSaree(event: React.FormEvent) {
     event.preventDefault();
     const { data, error } = await supabase.from("sarees").insert({
@@ -60,6 +64,7 @@ export default function StockPage() {
     }
   }
 
+  /** Updates one inventory field, such as status or published state. */
   async function updateSaree(id: string, patch: Partial<Saree>) {
     await supabase.from("sarees").update(patch).eq("id", id);
     load();

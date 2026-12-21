@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
+/** Email/password sign-in form; account creation is intentionally unavailable. */
 export default function LoginPage() {
   const router = useRouter();
   const supabase = createClient();
@@ -12,6 +13,7 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
+  /** Signs in an existing Supabase Auth user and opens the admin area. */
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     setLoading(true);

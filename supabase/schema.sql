@@ -1,5 +1,6 @@
 create extension if not exists pgcrypto;
 
+-- Sequential hang-tag and bill number sources.
 create sequence if not exists public.saree_id_seq start with 1001;
 create sequence if not exists public.invoice_id_seq start with 1;
 
@@ -8,8 +9,13 @@ create table if not exists public.admin_users (
   email text unique not null
 );
 
+-- A constant expression is unique for every row, limiting this allowlist to one admin.
+create unique index if not exists admin_users_single_admin_idx
+  on public.admin_users ((true));
+
 alter table public.admin_users enable row level security;
 
+-- Central role check used by RLS policies and privileged RPCs.
 create or replace function public.is_admin()
 returns boolean
 language sql
@@ -74,6 +80,7 @@ create table if not exists public.returns (
   returned_at timestamptz not null default now()
 );
 
+-- Row-level policies are the database boundary; UI checks are not authorization.
 alter table public.sarees enable row level security;
 alter table public.invoices enable row level security;
 alter table public.invoice_items enable row level security;
@@ -102,6 +109,8 @@ drop policy if exists "admins all returns" on public.returns;
 create policy "admins all returns" on public.returns
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
+-- Atomically locks available sarees, records an invoice, and marks them sold.
+-- Repeating the same idempotency key returns its original invoice result.
 create or replace function public.complete_sale(
   p_idempotency_key uuid,
   p_saree_ids text[],
@@ -207,6 +216,7 @@ $$;
 revoke execute on function public.complete_sale(uuid, text[], text, text, text, numeric) from public, anon;
 grant execute on function public.complete_sale(uuid, text[], text, text, text, numeric) to authenticated;
 
+-- Locks one invoice line so a saree can only be refunded once.
 create or replace function public.return_saree(
   p_invoice_id uuid,
   p_saree_id text,
@@ -266,6 +276,7 @@ $$;
 revoke execute on function public.return_saree(uuid, text, numeric, text, text, boolean) from public, anon;
 grant execute on function public.return_saree(uuid, text, numeric, text, text, boolean) to authenticated;
 
+-- Public receipt lookup exposes no phone number or other invoice-private fields.
 create or replace function public.get_bill_by_token(p_token uuid)
 returns jsonb
 language sql

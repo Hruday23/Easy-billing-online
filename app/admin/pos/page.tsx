@@ -4,6 +4,7 @@ import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { normalizePhone, normalizeSareeId, formatINR, buildWhatsAppBillUrl } from "@/lib/format";
 
+/** Product fields used by POS after a saree is looked up. */
 type Saree = {
   id: string;
   name: string;
@@ -14,6 +15,7 @@ type Saree = {
   status: string;
 };
 
+/** Provides the mobile-first cart and atomic sales workflow. */
 export default function PosPage() {
   const supabase = createClient();
   const [input, setInput] = useState("");
@@ -30,6 +32,7 @@ export default function PosPage() {
   const subtotal = cart.reduce((sum, item) => sum + Number(item.price), 0);
   const total = Math.max(0, subtotal - discount);
 
+  /** Resolves a typed ID, verifies availability, and adds it to the cart. */
   async function addSaree() {
     setMessage("");
     const id = normalizeSareeId(input);
@@ -58,6 +61,7 @@ export default function PosPage() {
     setInput("");
   }
 
+  /** Calls the complete_sale RPC once and prepares WhatsApp/receipt links. */
   async function completeSale() {
     if (!cart.length) return;
     setLoading(true);
@@ -92,6 +96,7 @@ export default function PosPage() {
     setLoading(false);
   }
 
+  /** Clears the sale session and creates a fresh idempotency key. */
   function newSale() {
     setCart([]);
     setCustomerName("");

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { buildWhatsAppBillUrl, formatINR, normalizeSareeId } from "@/lib/format";
 
+/** Invoice line item returned by the joined Supabase query. */
 type Item = {
   id: string;
   saree_id: string;
@@ -11,6 +12,7 @@ type Item = {
   status: "sold" | "returned";
 };
 
+/** Invoice header and associated sarees shown in bill history. */
 type Invoice = {
   id: string;
   invoice_number: string;
@@ -25,6 +27,7 @@ type Invoice = {
   invoice_items: Item[];
 };
 
+/** Searchable bill history with item-level returns and WhatsApp resend links. */
 export default function BillsPage() {
   const supabase = createClient();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -37,6 +40,7 @@ export default function BillsPage() {
   const [damaged, setDamaged] = useState(false);
   const [message, setMessage] = useState("");
 
+  /** Loads bill headers and their joined line items from Supabase. */
   async function load() {
     const { data } = await supabase
       .from("invoices")
@@ -56,6 +60,7 @@ export default function BillsPage() {
     invoice.invoice_items.some((item) => item.saree_id === normalizedSearch)
   );
 
+  /** Opens the return dialog with a discount-adjusted suggested refund. */
   function openReturn(invoice: Invoice, item: Item) {
     const itemShare = Number(invoice.subtotal) > 0 ? Number(item.price) / Number(invoice.subtotal) : 0;
     const proRatedRefund = Math.max(0, Number(item.price) - Number(invoice.discount) * itemShare);
@@ -66,6 +71,7 @@ export default function BillsPage() {
     setDamaged(false);
   }
 
+  /** Calls the return_saree RPC and reloads invoice information. */
   async function submitReturn() {
     if (!returnItem) return;
     const { error } = await supabase.rpc("return_saree", {

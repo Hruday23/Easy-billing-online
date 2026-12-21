@@ -5,8 +5,13 @@ import PrintButton from "./PrintButton";
 
 export const dynamic = "force-dynamic";
 
+/** Public-safe line item returned by get_bill_by_token. */
 type BillItem = { saree_id: string; name: string; fabric: string; price: number; status: "sold" | "returned" };
 
+/**
+ * Displays a public, read-only cash memo matched by a secret public token.
+ * No customer phone number is fetched or rendered on this page.
+ */
 export default async function PublicBillPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const supabase = await createClient();

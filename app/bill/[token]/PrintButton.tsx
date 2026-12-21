@@ -1,5 +1,6 @@
 "use client";
 
+/** Opens the browser print dialog so the customer can save or print a PDF. */
 export default function PrintButton() {
   return (
     <button

@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
+/** Performs a minimal database read for uptime and keep-alive checks. */
 export async function GET() {
   const supabase = await createClient();
   const { error } = await supabase.from("sarees").select("id").limit(1);
