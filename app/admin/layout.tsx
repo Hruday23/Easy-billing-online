@@ -10,15 +10,24 @@ export const dynamic = "force-dynamic";
  */
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError) {
+    console.error("[admin auth] Could not verify the Supabase session:", authError.message);
+  }
+  if (!user) {
+    console.warn("[admin auth] Redirecting to /login: no verified Supabase user.");
+    redirect("/login");
+  }
 
-  const { data: admin } = await supabase
-    .from("admin_users")
-    .select("user_id")
-    .eq("user_id", user.id)
-    .maybeSingle();
-  if (!admin) redirect("/login");
+  const { data: isAdmin, error: adminError } = await supabase.rpc("is_admin");
+  if (adminError) {
+    console.error("[admin auth] is_admin() RPC failed:", adminError.message);
+    redirect("/login?reason=admin-check-failed");
+  }
+  if (!isAdmin) {
+    console.warn("[admin auth] Redirecting to /login: authenticated user is not an admin.");
+    redirect("/login?reason=not-admin");
+  }
 
   return (
     <div className="min-h-screen bg-stone-50 pb-20 md:pb-0">

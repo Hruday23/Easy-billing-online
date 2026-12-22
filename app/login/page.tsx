@@ -1,12 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 
 /** Email/password sign-in form; account creation is intentionally unavailable. */
 export default function LoginPage() {
-  const router = useRouter();
   const supabase = createClient();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -24,7 +22,9 @@ export default function LoginPage() {
       setLoading(false);
       return;
     }
-    router.replace("/admin/pos");
+    // Send a new request so the server admin guard receives the auth cookie.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    window.location.href = "/admin/pos";
   }
 
   return (
