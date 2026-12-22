@@ -6,7 +6,7 @@ A mobile-first inventory, POS, returns, and public digital receipt app built wit
 
 1. Create a Supabase project.
 2. Open the SQL Editor and run `supabase/schema.sql`.
-   If the schema was already installed, run the updated file again to add payment tracking, exchanges, and required grants. Existing invoices are initialized as fully paid.
+   If the schema was already installed, run the updated file again to add payment tracking, exchanges, payment corrections, and required grants. Existing invoices are initialized as fully paid.
 3. In Supabase Auth, create exactly one admin user with the intended login email and a strong password.
 4. Add that user's UUID and email to `admin_users`:
    ```sql
@@ -21,7 +21,13 @@ Admin login credentials belong in Supabase Auth, not GitHub Secrets. Vercel cann
 
 ## Payments and exchanges
 
-The POS records full, partial, or deferred payments. Entering a customer's WhatsApp number looks up previous invoices and shows their outstanding balance. During checkout, staff can pay previous bills and today's bill together, pay previous bills only, pay today's bill only, or enter a custom split; combined payments are applied to the oldest previous bills first. Admins can add later payments or correct a saved payment from Past Bills; corrections retain the previous and updated values in the payment history. Customer, bill, payment, and exchange details can be exported to Excel. Selecting **Exchange** prompts for the previously sold saree code. The original saree must have been sold within the last 30 days; its sale history remains available. The old item is replaced on its original invoice, the replacement price updates the invoice total, and payments already received are preserved. Any resulting unpaid balance remains due; only an overpayment is refunded using the selected method.
+The POS records full, partial, or deferred payments. Entering a customer's WhatsApp number looks up previous invoices and shows their outstanding balance. During checkout, staff can pay previous bills and today's bill together, pay previous bills only, pay today's bill only, or enter a custom split; payments are applied to the oldest previous bills first, and any excess is applied to today's bill. Receipts show the total collected at sale, how much went to previous bills, how much went to today's bill, and the remaining balance on today's bill. Admins can add later payments or correct a saved payment from Past Bills; corrections retain the previous and updated values in the payment history. **Open Live Google Sheet** syncs the latest customer, bill, payment, return, exchange, and payment-correction data, then opens the online spreadsheet. Each click refreshes the sheet; it does not continuously update while the sheet is open. The first click creates the spreadsheet and shares it with `GOOGLE_SHEETS_SHARE_EMAIL`.
+
+For Google Sheets, enable the Google Sheets API and Google Drive API in a Google Cloud project, create a service account, and add its email and private key as the private Vercel environment variables `GOOGLE_SERVICE_ACCOUNT_EMAIL` and `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY`. Set `GOOGLE_SHEETS_SHARE_EMAIL` to the Google account that should access the sheet. Never commit or paste the private key into source control or chat. Run the updated `supabase/schema.sql` so the app can save the spreadsheet ID.
+
+Payment rows represent money received and remain visible after a return. Returns and refunds are recorded separately in the **Returns** sheet, so a returned purchase shows both its original payment and any refund or credit.
+
+Selecting **Exchange** prompts for the previously sold saree code. The original saree must have been sold within the last 30 days; its sale history remains available. The old item is replaced on its original invoice, the replacement price updates the invoice total, and payments already received are preserved. Any resulting unpaid balance remains due; only an overpayment is refunded using the selected method.
 
 ## Local setup
 
@@ -36,7 +42,7 @@ Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env.loca
 ## Vercel deployment
 
 1. Import the repository in Vercel.
-2. Add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` as environment variables.
+2. Add `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `GOOGLE_SERVICE_ACCOUNT_EMAIL`, `GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY`, and `GOOGLE_SHEETS_SHARE_EMAIL` as environment variables.
 3. Deploy.
 
 ## Keep-alive cron

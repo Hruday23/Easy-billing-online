@@ -26,6 +26,8 @@ type WhatsAppBillParams = {
   total: number;
   amountPaid?: number;
   balanceDue?: number;
+  previousBillsPaid?: number;
+  totalReceivedAtSale?: number;
   paymentMethod: string;
   exchangeSummary?: string | null;
   billUrl: string;
@@ -45,6 +47,8 @@ export function buildWhatsAppBillUrl({
   total,
   amountPaid,
   balanceDue,
+  previousBillsPaid,
+  totalReceivedAtSale,
   paymentMethod,
   exchangeSummary,
   billUrl,
@@ -65,7 +69,13 @@ export function buildWhatsAppBillUrl({
     `Subtotal: ${formatINR(subtotal)}`,
     `Discount: ${formatINR(discount)}`,
     `Total: ${formatINR(total)}`,
-    ...(amountPaid !== undefined ? [`Paid: ${formatINR(amountPaid)}`] : []),
+    ...(totalReceivedAtSale !== undefined
+      ? [
+          `Total received at sale: ${formatINR(totalReceivedAtSale)}`,
+          ...(previousBillsPaid ? [`Applied to previous bills: ${formatINR(previousBillsPaid)}`] : []),
+          ...(amountPaid !== undefined ? [`Paid toward this bill: ${formatINR(amountPaid)}`] : []),
+        ]
+      : amountPaid !== undefined ? [`Paid: ${formatINR(amountPaid)}`] : []),
     ...(balanceDue !== undefined ? [`Balance due: ${formatINR(balanceDue)}`] : []),
     `Payment: ${paymentMethod}`,
     ...(exchangeSummary ? [`Exchange: ${exchangeSummary}`] : []),

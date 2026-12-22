@@ -108,6 +108,8 @@ export default function BillsPage() {
   const [editedPaymentMethod, setEditedPaymentMethod] = useState("UPI");
   const [editPaymentError, setEditPaymentError] = useState("");
   const [editPaymentLoading, setEditPaymentLoading] = useState(false);
+  const [googleSheetLoading, setGoogleSheetLoading] = useState(false);
+  const [googleSheetError, setGoogleSheetError] = useState("");
 
   const fetchInvoices = useCallback(() => supabase
       .from("invoices")
@@ -221,6 +223,24 @@ export default function BillsPage() {
     }
   }
 
+  async function openGoogleSheet() {
+    setGoogleSheetLoading(true);
+    setGoogleSheetError("");
+    try {
+      const response = await fetch("/api/admin/google-sheet", { method: "POST" });
+      const result = await response.json() as { url?: string; error?: string };
+      if (!response.ok || !result.url) {
+        setGoogleSheetError(result.error || "Could not sync billing data to Google Sheets.");
+        return;
+      }
+      window.location.assign(result.url);
+    } catch (error) {
+      setGoogleSheetError(error instanceof Error ? error.message : "Could not sync billing data to Google Sheets.");
+    } finally {
+      setGoogleSheetLoading(false);
+    }
+  }
+
   /** Opens the return dialog with a discount-adjusted suggested refund. */
   function openReturn(invoice: Invoice, item: Item) {
     const itemShare = Number(invoice.subtotal) > 0 ? Number(item.price) / Number(invoice.subtotal) : 0;
@@ -259,8 +279,11 @@ export default function BillsPage() {
     <main className="mx-auto max-w-5xl px-4 py-5">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-xl font-bold text-emerald-950">Past Bills & Returns</h1>
-        <a href="/api/admin/export" className="shrink-0 rounded-lg bg-emerald-800 px-3 py-2 text-sm font-bold text-white">Export Excel</a>
+        <button onClick={openGoogleSheet} disabled={googleSheetLoading} className="shrink-0 rounded-lg bg-emerald-800 px-3 py-2 text-sm font-bold text-white disabled:opacity-50">
+          {googleSheetLoading ? "Syncing..." : "Open Live Google Sheet"}
+        </button>
       </div>
+      {googleSheetError && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{googleSheetError}</p>}
       <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Invoice, phone or saree ID" className="mt-4 w-full rounded-lg border bg-white px-3 py-3" />
       {message && <p className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm">{message}</p>}
       <div className="mt-4 space-y-3">

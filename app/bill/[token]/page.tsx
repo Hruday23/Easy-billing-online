@@ -42,6 +42,8 @@ export default async function PublicBillPage({ params }: { params: Promise<{ tok
     subtotal: number;
     discount: number;
     total: number;
+    previous_bills_paid: number;
+    amount_received_at_sale: number;
     amount_paid: number;
     balance_due: number;
     payments: BillPayment[];
@@ -79,8 +81,14 @@ export default async function PublicBillPage({ params }: { params: Promise<{ tok
           <div className="flex justify-between"><span>Subtotal</span><span>{formatINR(Number(bill.subtotal))}</span></div>
           <div className="flex justify-between"><span>Discount</span><span>-{formatINR(Number(bill.discount))}</span></div>
           <div className="flex justify-between border-t pt-2 text-lg font-bold"><span>Total</span><span>{formatINR(Number(bill.total))}</span></div>
-          <div className="flex justify-between"><span>Paid</span><span>{formatINR(Number(bill.amount_paid))}</span></div>
-          <div className="flex justify-between font-semibold"><span>Balance due</span><span>{formatINR(Number(bill.balance_due))}</span></div>
+          {Number(bill.amount_received_at_sale) > 0 && (
+            <div className="flex justify-between"><span>Total received at sale</span><span>{formatINR(Number(bill.amount_received_at_sale))}</span></div>
+          )}
+          {Number(bill.previous_bills_paid) > 0 && (
+            <div className="flex justify-between"><span>Applied to previous bills</span><span>{formatINR(Number(bill.previous_bills_paid))}</span></div>
+          )}
+          <div className="flex justify-between"><span>Paid toward this bill</span><span>{formatINR(Number(bill.amount_paid))}</span></div>
+          <div className="flex justify-between font-semibold"><span>Balance due on this bill</span><span>{formatINR(Number(bill.balance_due))}</span></div>
           {bill.payments.length > 0 ? (
             <div className="border-t pt-2">
               <p className="font-semibold">Payments received</p>

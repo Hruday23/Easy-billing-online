@@ -56,12 +56,18 @@ create table if not exists public.invoices (
   subtotal numeric(10,2) not null check (subtotal >= 0),
   discount numeric(10,2) not null check (discount >= 0),
   total numeric(10,2) not null check (total >= 0),
+  previous_bills_paid numeric(10,2) not null default 0 check (previous_bills_paid >= 0),
+  amount_received_at_sale numeric(10,2) not null default 0 check (amount_received_at_sale >= 0),
   payment_ledger_initialized boolean not null default true,
   created_at timestamptz not null default now()
 );
 
 alter table public.invoices
   add column if not exists payment_ledger_initialized boolean not null default false;
+alter table public.invoices
+  add column if not exists previous_bills_paid numeric(10,2) not null default 0 check (previous_bills_paid >= 0);
+alter table public.invoices
+  add column if not exists amount_received_at_sale numeric(10,2) not null default 0 check (amount_received_at_sale >= 0);
 
 create table if not exists public.invoice_payments (
   id uuid primary key default gen_random_uuid(),
@@ -88,6 +94,12 @@ create table if not exists public.invoice_payment_edits (
 
 create index if not exists invoice_payment_edits_invoice_id_idx
   on public.invoice_payment_edits(invoice_id);
+
+create table if not exists public.google_sheet_settings (
+  key text primary key check (key = 'primary'),
+  spreadsheet_id text not null unique,
+  updated_at timestamptz not null default now()
+);
 
 -- Existing invoices were treated as fully paid before payment tracking was added.
 insert into public.invoice_payments (invoice_id, amount, payment_method, paid_at)
@@ -169,6 +181,7 @@ alter table public.returns enable row level security;
 alter table public.exchanges enable row level security;
 alter table public.invoice_exchanges enable row level security;
 alter table public.invoice_payment_edits enable row level security;
+alter table public.google_sheet_settings enable row level security;
 
 drop policy if exists "admins all admin_users" on public.admin_users;
 create policy "admins all admin_users" on public.admin_users
@@ -209,6 +222,10 @@ drop policy if exists "admins select invoice_payment_edits" on public.invoice_pa
 create policy "admins select invoice_payment_edits" on public.invoice_payment_edits
   for select to authenticated using (public.is_admin());
 
+drop policy if exists "admins manage google_sheet_settings" on public.google_sheet_settings;
+create policy "admins manage google_sheet_settings" on public.google_sheet_settings
+  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
 -- Table grants enable API operations; RLS still limits authenticated access to admins.
 grant usage on schema public to anon, authenticated;
 grant select on public.sarees to anon;
@@ -221,6 +238,7 @@ grant select, insert, update, delete on public.returns to authenticated;
 grant select, insert, update, delete on public.exchanges to authenticated;
 grant select, insert, update, delete on public.invoice_exchanges to authenticated;
 grant select on public.invoice_payment_edits to authenticated;
+grant select, insert, update on public.google_sheet_settings to authenticated;
 grant usage on sequence public.saree_id_seq to authenticated;
 
 revoke execute on function public.is_admin() from public, anon;
@@ -314,7 +332,9 @@ begin
       'total', v_invoice.total,
       'amount_paid', v_total_paid,
       'balance_due', greatest(v_invoice.total - v_total_paid - v_return_value, 0),
-      'previous_amount_paid', v_previous_payment,
+      'previous_amount_paid', v_invoice.previous_bills_paid,
+      'previous_bills_paid', v_invoice.previous_bills_paid,
+      'amount_received_at_sale', v_invoice.amount_received_at_sale,
       'previous_balance_due', v_previous_total_due
     );
   end if;
@@ -385,10 +405,11 @@ begin
 
   insert into public.invoices (
     idempotency_key, customer_name, customer_phone, payment_method,
-    subtotal, discount, total
+    subtotal, discount, total, previous_bills_paid, amount_received_at_sale
   ) values (
     p_idempotency_key, nullif(trim(coalesce(p_customer_name,'')), ''),
-    v_clean_phone, p_payment_method, v_subtotal, coalesce(p_discount,0), v_total
+    v_clean_phone, p_payment_method, v_subtotal, coalesce(p_discount,0), v_total,
+    v_previous_payment, v_previous_payment + v_amount_paid
   )
   returning * into v_invoice;
 
@@ -446,6 +467,8 @@ begin
     'amount_paid', v_amount_paid,
     'balance_due', v_total - v_amount_paid,
     'previous_amount_paid', v_previous_payment,
+    'previous_bills_paid', v_previous_payment,
+    'amount_received_at_sale', v_previous_payment + v_amount_paid,
     'previous_balance_due', v_previous_balance_after
   );
 end;
@@ -1074,6 +1097,8 @@ as $$
     'subtotal', i.subtotal,
     'discount', i.discount,
     'total', i.total,
+    'previous_bills_paid', i.previous_bills_paid,
+    'amount_received_at_sale', i.amount_received_at_sale,
     'amount_paid', coalesce((
       select sum(p.amount)
       from public.invoice_payments p
@@ -1148,3 +1173,5 @@ $$;
 
 revoke execute on function public.get_bill_by_token(uuid) from public;
 grant execute on function public.get_bill_by_token(uuid) to anon, authenticated;
+
+notify pgrst, 'reload schema';

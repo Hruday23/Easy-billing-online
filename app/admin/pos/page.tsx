@@ -71,6 +71,8 @@ export default function PosPage() {
     waUrl: string;
     amountPaid: number;
     balanceDue: number;
+    previousBillsPaid: number;
+    totalReceivedAtSale: number;
     previousAmountPaid: number;
     previousBalanceDue: number;
     exchangeSummary: string | null;
@@ -94,20 +96,22 @@ export default function PosPage() {
   const previousInvoices = customerLookupReady ? customerInvoices : [];
   const previousBalance = previousInvoices.reduce((sum, invoice) => sum + invoice.balance_due, 0);
   const combinedPayment = combinedAmount ?? previousBalance + total;
+  const splitPreviousInput = splitPreviousAmount ?? previousBalance;
   const previousPayment = paymentAllocation === "combined"
     ? Math.min(combinedPayment, previousBalance)
     : paymentAllocation === "previous"
       ? previousAmount ?? previousBalance
       : paymentAllocation === "split"
-        ? splitPreviousAmount ?? previousBalance
+        ? Math.min(splitPreviousInput, previousBalance)
         : 0;
   const amountCollected = paymentAllocation === "combined"
     ? Math.max(0, combinedPayment - previousBalance)
     : paymentAllocation === "previous"
       ? 0
       : paymentAllocation === "split"
-        ? splitCurrentAmount ?? total
+        ? (splitCurrentAmount ?? 0) + Math.max(0, splitPreviousInput - previousBalance)
         : amountPaid ?? total;
+  const totalReceived = previousPayment + amountCollected;
   const balanceDue = Math.max(0, total - amountCollected);
 
   useEffect(() => {
@@ -266,6 +270,8 @@ export default function PosPage() {
       balance_due: number;
       previous_amount_paid?: number;
       previous_balance_due?: number;
+      amount_received_at_sale?: number;
+      previous_bills_paid?: number;
       customer_name?: string | null;
       customer_phone?: string | null;
       items?: Array<{ saree_id: string; name: string; price: number; status: "sold" | "returned" }>;
@@ -301,6 +307,13 @@ export default function PosPage() {
       total: Number(result.total),
       amountPaid: Number(result.amount_paid),
       balanceDue: Number(result.balance_due),
+      ...(paymentMethod !== "Exchange" ? {
+        previousBillsPaid: Number(result.previous_bills_paid ?? result.previous_amount_paid ?? 0),
+        totalReceivedAtSale: Number(
+          result.amount_received_at_sale
+            ?? Number(result.amount_paid) + Number(result.previous_amount_paid || 0),
+        ),
+      } : {}),
       paymentMethod: paymentMethod === "Exchange"
         ? "Exchange; original payment history retained"
         : amountCollected > 0 ? paymentMethod : "Pay later",
@@ -313,6 +326,11 @@ export default function PosPage() {
       waUrl,
       amountPaid: Number(result.amount_paid),
       balanceDue: Number(result.balance_due),
+      previousBillsPaid: Number(result.previous_bills_paid ?? result.previous_amount_paid ?? 0),
+      totalReceivedAtSale: Number(
+        result.amount_received_at_sale
+          ?? Number(result.amount_paid) + Number(result.previous_amount_paid || 0),
+      ),
       previousAmountPaid: Number(result.previous_amount_paid || 0),
       previousBalanceDue: Number(result.previous_balance_due ?? previousBalance),
       exchangeSummary,
@@ -349,11 +367,22 @@ export default function PosPage() {
           <h1 className="mt-4 text-2xl font-bold text-emerald-900">{sale.isExchange ? "Exchange Complete" : "Sale Complete"}</h1>
           <p className="mt-1 text-stone-600">{sale.invoiceNumber}</p>
           <div className="mt-4 rounded-lg bg-stone-50 p-3 text-left text-sm">
-            <p className="flex justify-between"><span>Paid</span><strong>{formatINR(sale.amountPaid)}</strong></p>
-            <p className="mt-1 flex justify-between"><span>Balance due</span><strong>{formatINR(sale.balanceDue)}</strong></p>
+            <p className="flex justify-between">
+              <span>{sale.isExchange ? "Paid toward updated bill" : "Total received at sale"}</span>
+              <strong>{formatINR(sale.isExchange ? sale.amountPaid : sale.totalReceivedAtSale)}</strong>
+            </p>
+            {!sale.isExchange && sale.previousBillsPaid > 0 && (
+              <p className="mt-1 flex justify-between"><span>Applied to previous bills</span><strong>{formatINR(sale.previousBillsPaid)}</strong></p>
+            )}
+            <p className="mt-1 flex justify-between">
+              <span>{sale.isExchange ? "Balance due on updated bill" : "Paid toward today’s bill"}</span>
+              <strong>{formatINR(sale.isExchange ? sale.balanceDue : sale.amountPaid)}</strong>
+            </p>
+            {!sale.isExchange && (
+              <p className="mt-1 flex justify-between"><span>Balance due on today’s bill</span><strong>{formatINR(sale.balanceDue)}</strong></p>
+            )}
             {!sale.isExchange && sale.previousAmountPaid > 0 && (
               <>
-                <p className="mt-2 flex justify-between border-t pt-2"><span>Paid toward previous bills</span><strong>{formatINR(sale.previousAmountPaid)}</strong></p>
                 <p className="mt-1 flex justify-between"><span>Previous balance remaining</span><strong>{formatINR(sale.previousBalanceDue)}</strong></p>
               </>
             )}
@@ -498,11 +527,11 @@ export default function PosPage() {
                 </>
               ) : paymentAllocation === "split" ? (
                 <>
-                  <label className="mt-3 block text-sm font-medium">Amount toward previous bills (₹)</label>
-                  <input type="number" min="0" max={previousBalance} step="0.01" value={splitPreviousAmount ?? previousBalance} onChange={(e) => setSplitPreviousAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
-                  <label className="mt-3 block text-sm font-medium">Amount toward today’s bill (₹)</label>
-                  <input type="number" min="0" max={total} step="0.01" value={splitCurrentAmount ?? total} onChange={(e) => setSplitCurrentAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
-                  <p className="mt-1 text-xs text-stone-600">Previous-bill payments are applied oldest first.</p>
+                  <label className="mt-3 block text-sm font-medium">Total amount received, previous bills first (₹)</label>
+                  <input type="number" min="0" max={previousBalance + total} step="0.01" value={splitPreviousInput} onChange={(e) => setSplitPreviousAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  <label className="mt-3 block text-sm font-medium">Additional amount toward today’s bill (₹)</label>
+                  <input type="number" min="0" max={Math.max(0, total - Math.max(0, splitPreviousInput - previousBalance))} step="0.01" value={splitCurrentAmount ?? 0} onChange={(e) => setSplitCurrentAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  <p className="mt-1 text-xs text-stone-600">The total is applied to oldest previous bills first. Any remainder pays today’s bill; the additional amount is also applied to today’s bill.</p>
                 </>
               ) : (
                 <>
@@ -523,7 +552,15 @@ export default function PosPage() {
               <div className="flex justify-between text-sm"><span>Subtotal</span><span>{formatINR(subtotal)}</span></div>
               <div className="flex justify-between text-sm"><span>Discount</span><span>-{formatINR(discount)}</span></div>
               <div className="flex justify-between text-xl font-bold"><span>Total</span><span>{formatINR(total)}</span></div>
-              <div className="flex justify-between text-sm"><span>Balance due</span><span>{formatINR(balanceDue)}</span></div>
+              <div className="flex justify-between text-sm"><span>Total received</span><span>{formatINR(totalReceived)}</span></div>
+              {customerLookupReady && previousBalance > 0 && (
+                <>
+                  <div className="flex justify-between text-sm"><span>Applied to previous bills</span><span>{formatINR(previousPayment)}</span></div>
+                  <div className="flex justify-between text-sm"><span>Previous balance remaining</span><span>{formatINR(Math.max(0, previousBalance - previousPayment))}</span></div>
+                </>
+              )}
+              <div className="flex justify-between text-sm"><span>Paid toward today’s bill</span><span>{formatINR(amountCollected)}</span></div>
+              <div className="flex justify-between text-sm font-semibold"><span>Balance due on today’s bill</span><span>{formatINR(balanceDue)}</span></div>
             </div>
           )}
           <button onClick={completeSale} disabled={loading || !cart.length} className="mt-5 w-full rounded-lg bg-emerald-900 py-3 font-bold text-white disabled:opacity-50">
