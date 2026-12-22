@@ -1,8 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { normalizePhone, normalizeSareeId, formatINR, buildWhatsAppBillUrl } from "@/lib/format";
+
+type CustomerInvoiceRecord = {
+  id: string;
+  invoice_number: string;
+  customer_name: string | null;
+  total: number;
+  created_at: string;
+  invoice_payments: Array<{ amount: number }>;
+  returns: Array<{ credit_amount: number }>;
+  exchanges: { refund_amount: number } | null;
+  invoice_exchanges: Array<{ refund_amount: number }>;
+};
+
+type CustomerInvoiceBalance = {
+  id: string;
+  invoice_number: string;
+  customer_name: string | null;
+  created_at: string;
+  balance_due: number;
+};
+
+type PaymentAllocation = "combined" | "previous" | "present" | "split";
+
+type CustomerLookupState = {
+  phone: string;
+  status: "loading" | "ready" | "error";
+  error?: string;
+};
 
 /** Product fields used by POS after a saree is looked up. */
 type Saree = {
@@ -17,14 +45,21 @@ type Saree = {
 
 /** Provides the mobile-first cart and atomic sales workflow. */
 export default function PosPage() {
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
   const [input, setInput] = useState("");
   const [cart, setCart] = useState<Saree[]>([]);
   const [customerName, setCustomerName] = useState("");
   const [phone, setPhone] = useState("");
   const [discount, setDiscount] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState("UPI");
+  const [paymentAllocation, setPaymentAllocation] = useState<PaymentAllocation>("present");
   const [amountPaid, setAmountPaid] = useState<number | null>(null);
+  const [combinedAmount, setCombinedAmount] = useState<number | null>(null);
+  const [previousAmount, setPreviousAmount] = useState<number | null>(null);
+  const [splitPreviousAmount, setSplitPreviousAmount] = useState<number | null>(null);
+  const [splitCurrentAmount, setSplitCurrentAmount] = useState<number | null>(null);
+  const [customerInvoices, setCustomerInvoices] = useState<CustomerInvoiceBalance[]>([]);
+  const [customerLookup, setCustomerLookup] = useState<CustomerLookupState | null>(null);
   const [oldSareeCode, setOldSareeCode] = useState("");
   const [exchangeRefundMethod, setExchangeRefundMethod] = useState("UPI");
   const [message, setMessage] = useState("");
@@ -36,14 +71,110 @@ export default function PosPage() {
     waUrl: string;
     amountPaid: number;
     balanceDue: number;
+    previousAmountPaid: number;
+    previousBalanceDue: number;
     exchangeSummary: string | null;
     isExchange: boolean;
   } | null>(null);
 
   const subtotal = cart.reduce((sum, item) => sum + Number(item.price), 0);
   const total = Math.max(0, subtotal - discount);
-  const amountCollected = amountPaid ?? total;
+  const normalizedCustomerPhone = normalizePhone(phone);
+  const customerLookupReady = normalizedCustomerPhone.length === 10
+    && customerLookup?.phone === normalizedCustomerPhone
+    && customerLookup.status === "ready";
+  const customerLookupLoading = normalizedCustomerPhone.length === 10
+    && customerLookup?.phone === normalizedCustomerPhone
+    && customerLookup.status === "loading";
+  const customerLookupError = normalizedCustomerPhone.length === 10
+    && customerLookup?.phone === normalizedCustomerPhone
+    && customerLookup.status === "error"
+    ? customerLookup.error || "Could not check previous balance."
+    : "";
+  const previousInvoices = customerLookupReady ? customerInvoices : [];
+  const previousBalance = previousInvoices.reduce((sum, invoice) => sum + invoice.balance_due, 0);
+  const combinedPayment = combinedAmount ?? previousBalance + total;
+  const previousPayment = paymentAllocation === "combined"
+    ? Math.min(combinedPayment, previousBalance)
+    : paymentAllocation === "previous"
+      ? previousAmount ?? previousBalance
+      : paymentAllocation === "split"
+        ? splitPreviousAmount ?? previousBalance
+        : 0;
+  const amountCollected = paymentAllocation === "combined"
+    ? Math.max(0, combinedPayment - previousBalance)
+    : paymentAllocation === "previous"
+      ? 0
+      : paymentAllocation === "split"
+        ? splitCurrentAmount ?? total
+        : amountPaid ?? total;
   const balanceDue = Math.max(0, total - amountCollected);
+
+  useEffect(() => {
+    let active = true;
+    if (normalizedCustomerPhone.length !== 10) return;
+
+    const timeout = setTimeout(async () => {
+      setCustomerLookup({ phone: normalizedCustomerPhone, status: "loading" });
+      const records: CustomerInvoiceRecord[] = [];
+      let offset = 0;
+      try {
+        while (active) {
+          const { data, error } = await supabase
+            .from("invoices")
+            .select("id,invoice_number,customer_name,total,created_at,invoice_payments(amount),returns(credit_amount),exchanges!exchanges_new_invoice_id_fkey(refund_amount),invoice_exchanges(refund_amount)")
+            .eq("customer_phone", normalizedCustomerPhone)
+            .order("created_at", { ascending: true })
+            .order("id", { ascending: true })
+            .range(offset, offset + 999);
+          if (!active) return;
+          if (error) {
+            setCustomerInvoices([]);
+            setCustomerLookup({
+              phone: normalizedCustomerPhone,
+              status: "error",
+              error: `Could not check previous balance: ${error.message}`,
+            });
+            return;
+          }
+          const page = (data || []) as unknown as CustomerInvoiceRecord[];
+          records.push(...page);
+          if (page.length < 1000) break;
+          offset += 1000;
+        }
+
+        if (!active) return;
+        setCustomerInvoices(records.map((invoice) => {
+          const paid = invoice.invoice_payments.reduce((sum, payment) => sum + Number(payment.amount), 0);
+          const returnCredits = invoice.returns.reduce((sum, entry) => sum + Number(entry.credit_amount), 0);
+          const exchangeRefunds = Number(invoice.exchanges?.refund_amount || 0)
+            + invoice.invoice_exchanges.reduce((sum, entry) => sum + Number(entry.refund_amount), 0);
+          return {
+            id: invoice.id,
+            invoice_number: invoice.invoice_number,
+            customer_name: invoice.customer_name,
+            created_at: invoice.created_at,
+            balance_due: Math.max(0, Number(invoice.total) - paid - returnCredits + exchangeRefunds),
+          };
+        }));
+        setCustomerLookup({ phone: normalizedCustomerPhone, status: "ready" });
+      } catch (error) {
+        if (active) {
+          setCustomerInvoices([]);
+          setCustomerLookup({
+            phone: normalizedCustomerPhone,
+            status: "error",
+            error: error instanceof Error ? error.message : "Could not check previous balance.",
+          });
+        }
+      }
+    }, 350);
+
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+    };
+  }, [normalizedCustomerPhone, supabase]);
 
   /** Resolves a typed ID, verifies availability, and adds it to the cart. */
   async function addSaree() {
@@ -81,8 +212,16 @@ export default function PosPage() {
       setMessage("Discount cannot exceed the subtotal.");
       return;
     }
-    if (paymentMethod !== "Exchange" && amountCollected > total) {
-      setMessage("Amount paid cannot exceed the bill total.");
+    if (paymentMethod !== "Exchange" && (amountCollected < 0 || amountCollected > total)) {
+      setMessage("Amount paid must be between zero and the bill total.");
+      return;
+    }
+    if (paymentMethod !== "Exchange" && (previousPayment < 0 || previousPayment > previousBalance)) {
+      setMessage("Previous-bill payment cannot exceed the customer's outstanding balance.");
+      return;
+    }
+    if (paymentMethod !== "Exchange" && previousPayment > 0 && !customerLookupReady) {
+      setMessage("Enter the customer's 10-digit WhatsApp number and wait for the previous balance lookup.");
       return;
     }
     if (paymentMethod !== "Exchange" && amountCollected < total && !customerName.trim()) {
@@ -110,6 +249,7 @@ export default function PosPage() {
         p_payment_method: paymentMethod,
         p_discount: discount,
         p_amount_paid: amountCollected,
+        p_previous_payment_amount: previousPayment,
       });
     if (error) {
       setMessage(error.message);
@@ -124,6 +264,8 @@ export default function PosPage() {
       discount?: number;
       amount_paid: number;
       balance_due: number;
+      previous_amount_paid?: number;
+      previous_balance_due?: number;
       customer_name?: string | null;
       customer_phone?: string | null;
       items?: Array<{ saree_id: string; name: string; price: number; status: "sold" | "returned" }>;
@@ -171,6 +313,8 @@ export default function PosPage() {
       waUrl,
       amountPaid: Number(result.amount_paid),
       balanceDue: Number(result.balance_due),
+      previousAmountPaid: Number(result.previous_amount_paid || 0),
+      previousBalanceDue: Number(result.previous_balance_due ?? previousBalance),
       exchangeSummary,
       isExchange: paymentMethod === "Exchange",
     });
@@ -184,7 +328,12 @@ export default function PosPage() {
     setPhone("");
     setDiscount(0);
     setPaymentMethod("UPI");
+    setPaymentAllocation("present");
     setAmountPaid(null);
+    setCombinedAmount(null);
+    setPreviousAmount(null);
+    setSplitPreviousAmount(null);
+    setSplitCurrentAmount(null);
     setOldSareeCode("");
     setExchangeRefundMethod("UPI");
     setMessage("");
@@ -202,6 +351,12 @@ export default function PosPage() {
           <div className="mt-4 rounded-lg bg-stone-50 p-3 text-left text-sm">
             <p className="flex justify-between"><span>Paid</span><strong>{formatINR(sale.amountPaid)}</strong></p>
             <p className="mt-1 flex justify-between"><span>Balance due</span><strong>{formatINR(sale.balanceDue)}</strong></p>
+            {!sale.isExchange && sale.previousAmountPaid > 0 && (
+              <>
+                <p className="mt-2 flex justify-between border-t pt-2"><span>Paid toward previous bills</span><strong>{formatINR(sale.previousAmountPaid)}</strong></p>
+                <p className="mt-1 flex justify-between"><span>Previous balance remaining</span><strong>{formatINR(sale.previousBalanceDue)}</strong></p>
+              </>
+            )}
             {sale.exchangeSummary && <p className="mt-2 border-t pt-2">{sale.exchangeSummary}</p>}
           </div>
           <div className="mt-6 grid gap-3">
@@ -259,6 +414,33 @@ export default function PosPage() {
               <input value={customerName} onChange={(e) => setCustomerName(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
               <label className="mt-3 block text-sm font-medium">WhatsApp Number</label>
               <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="numeric" maxLength={10} className="mt-1 w-full rounded-lg border px-3 py-2" />
+              <p className="mt-1 text-xs text-stone-600">Enter the 10-digit number to find previous bills and balances.</p>
+              {normalizedCustomerPhone.length === 10 && (
+                <div className="mt-2 rounded-lg bg-stone-50 p-3 text-sm">
+                  {customerLookupLoading ? (
+                    <p className="text-stone-600">Checking previous bills…</p>
+                  ) : customerLookupError ? (
+                    <p role="alert" className="text-red-700">{customerLookupError}</p>
+                  ) : customerLookupReady ? (
+                    <>
+                      <p className="flex justify-between gap-2">
+                        <span>Previous balance on this phone</span>
+                        <strong>{formatINR(previousBalance)}</strong>
+                      </p>
+                      {previousInvoices.some((invoice) => invoice.balance_due > 0) ? (
+                        <ul className="mt-2 space-y-1 border-t pt-2 text-xs text-stone-600">
+                          {previousInvoices.filter((invoice) => invoice.balance_due > 0).map((invoice) => (
+                            <li key={invoice.id} className="flex justify-between gap-2">
+                              <span>{invoice.invoice_number}{invoice.customer_name ? ` · ${invoice.customer_name}` : ""}</span>
+                              <span>{formatINR(invoice.balance_due)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : <p className="mt-1 text-xs text-stone-600">No previous balance due.</p>}
+                    </>
+                  ) : <p className="text-stone-600">Waiting to check previous bills…</p>}
+                </div>
+              )}
               <label className="mt-3 block text-sm font-medium">Discount (₹)</label>
               <input type="number" min="0" value={discount} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))} className="mt-1 w-full rounded-lg border px-3 py-2" />
             </>
@@ -284,20 +466,54 @@ export default function PosPage() {
             </div>
           ) : (
             <>
-              <label className="mt-3 block text-sm font-medium">Amount Paid Now (₹)</label>
-              <input
-                type="number"
-                min="0"
-                max={total}
-                step="0.01"
-                value={amountCollected}
-                onChange={(e) => setAmountPaid(Number(e.target.value) || 0)}
+              <label className="mt-3 block text-sm font-medium">Payment allocation</label>
+              <select
+                value={paymentAllocation}
+                onChange={(e) => {
+                  setPaymentAllocation(e.target.value as PaymentAllocation);
+                  setAmountPaid(null);
+                  setCombinedAmount(null);
+                  setPreviousAmount(null);
+                  setSplitPreviousAmount(null);
+                  setSplitCurrentAmount(null);
+                }}
                 className="mt-1 w-full rounded-lg border px-3 py-2"
-              />
-              <div className="mt-2 flex gap-2">
-                <button type="button" onClick={() => setAmountPaid(total)} className="flex-1 rounded-lg border px-2 py-2 text-sm font-medium">Paid in full</button>
-                <button type="button" onClick={() => setAmountPaid(0)} className="flex-1 rounded-lg border px-2 py-2 text-sm font-medium">Pay later</button>
-              </div>
+              >
+                <option value="combined">Previous bills + today’s bill (one total amount)</option>
+                <option value="previous" disabled={!customerLookupReady || previousBalance <= 0}>Previous bills only</option>
+                <option value="present">Today’s bill only</option>
+                <option value="split">Custom split between previous and today’s bills</option>
+              </select>
+              {paymentAllocation === "combined" ? (
+                <>
+                  <label className="mt-3 block text-sm font-medium">Total amount received (₹)</label>
+                  <input type="number" min="0" max={previousBalance + total} step="0.01" value={combinedPayment} onChange={(e) => setCombinedAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  <p className="mt-1 text-xs text-stone-600">Applied to oldest previous bills first, then today’s bill.</p>
+                </>
+              ) : paymentAllocation === "previous" ? (
+                <>
+                  <label className="mt-3 block text-sm font-medium">Amount toward previous bills (₹)</label>
+                  <input type="number" min="0" max={previousBalance} step="0.01" value={previousAmount ?? previousBalance} onChange={(e) => setPreviousAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  <p className="mt-1 text-xs text-stone-600">Today’s sarees will remain unpaid.</p>
+                </>
+              ) : paymentAllocation === "split" ? (
+                <>
+                  <label className="mt-3 block text-sm font-medium">Amount toward previous bills (₹)</label>
+                  <input type="number" min="0" max={previousBalance} step="0.01" value={splitPreviousAmount ?? previousBalance} onChange={(e) => setSplitPreviousAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  <label className="mt-3 block text-sm font-medium">Amount toward today’s bill (₹)</label>
+                  <input type="number" min="0" max={total} step="0.01" value={splitCurrentAmount ?? total} onChange={(e) => setSplitCurrentAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  <p className="mt-1 text-xs text-stone-600">Previous-bill payments are applied oldest first.</p>
+                </>
+              ) : (
+                <>
+                  <label className="mt-3 block text-sm font-medium">Amount paid toward today’s bill (₹)</label>
+                  <input type="number" min="0" max={total} step="0.01" value={amountCollected} onChange={(e) => setAmountPaid(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  <div className="mt-2 flex gap-2">
+                    <button type="button" onClick={() => setAmountPaid(total)} className="flex-1 rounded-lg border px-2 py-2 text-sm font-medium">Paid in full</button>
+                    <button type="button" onClick={() => setAmountPaid(0)} className="flex-1 rounded-lg border px-2 py-2 text-sm font-medium">Pay later</button>
+                  </div>
+                </>
+              )}
             </>
           )}
           {paymentMethod === "Exchange" ? (

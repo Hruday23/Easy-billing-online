@@ -74,6 +74,21 @@ create table if not exists public.invoice_payments (
 create index if not exists invoice_payments_invoice_id_idx
   on public.invoice_payments(invoice_id);
 
+create table if not exists public.invoice_payment_edits (
+  id uuid primary key default gen_random_uuid(),
+  invoice_id uuid not null references public.invoices(id) on delete cascade,
+  payment_id uuid not null,
+  previous_amount numeric(10,2) not null check (previous_amount > 0),
+  new_amount numeric(10,2) not null check (new_amount > 0),
+  previous_method text not null check (previous_method in ('UPI','Cash','Card','Exchange')),
+  new_method text not null check (new_method in ('UPI','Cash','Card','Exchange')),
+  edited_by uuid references auth.users(id) on delete set null,
+  edited_at timestamptz not null default now()
+);
+
+create index if not exists invoice_payment_edits_invoice_id_idx
+  on public.invoice_payment_edits(invoice_id);
+
 -- Existing invoices were treated as fully paid before payment tracking was added.
 insert into public.invoice_payments (invoice_id, amount, payment_method, paid_at)
 select i.id, i.total, i.payment_method, i.created_at
@@ -153,6 +168,7 @@ alter table public.invoice_payments enable row level security;
 alter table public.returns enable row level security;
 alter table public.exchanges enable row level security;
 alter table public.invoice_exchanges enable row level security;
+alter table public.invoice_payment_edits enable row level security;
 
 drop policy if exists "admins all admin_users" on public.admin_users;
 create policy "admins all admin_users" on public.admin_users
@@ -189,6 +205,10 @@ drop policy if exists "admins all invoice_exchanges" on public.invoice_exchanges
 create policy "admins all invoice_exchanges" on public.invoice_exchanges
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
+drop policy if exists "admins select invoice_payment_edits" on public.invoice_payment_edits;
+create policy "admins select invoice_payment_edits" on public.invoice_payment_edits
+  for select to authenticated using (public.is_admin());
+
 -- Table grants enable API operations; RLS still limits authenticated access to admins.
 grant usage on schema public to anon, authenticated;
 grant select on public.sarees to anon;
@@ -200,6 +220,7 @@ grant select, insert, update, delete on public.invoice_payments to authenticated
 grant select, insert, update, delete on public.returns to authenticated;
 grant select, insert, update, delete on public.exchanges to authenticated;
 grant select, insert, update, delete on public.invoice_exchanges to authenticated;
+grant select on public.invoice_payment_edits to authenticated;
 grant usage on sequence public.saree_id_seq to authenticated;
 
 revoke execute on function public.is_admin() from public, anon;
@@ -214,7 +235,8 @@ create or replace function public.complete_sale(
   p_customer_phone text,
   p_payment_method text,
   p_discount numeric,
-  p_amount_paid numeric
+  p_amount_paid numeric,
+  p_previous_payment_amount numeric
 )
 returns jsonb
 language plpgsql
@@ -227,15 +249,34 @@ declare
   v_subtotal numeric(10,2);
   v_total numeric(10,2);
   v_amount_paid numeric(10,2);
+  v_previous_payment numeric(10,2);
+  v_previous_total_due numeric(10,2);
+  v_previous_balance_after numeric(10,2);
+  v_previous_remaining numeric(10,2);
+  v_previous_allocation numeric(10,2);
   v_total_paid numeric(10,2);
   v_return_value numeric(10,2);
   v_phone text;
   v_clean_phone text;
   v_count integer;
+  v_previous_invoice record;
 begin
   if not public.is_admin() then
     raise exception 'Unauthorized';
   end;
+
+  v_phone := regexp_replace(coalesce(p_customer_phone,''), '[^0-9]', '', 'g');
+  v_clean_phone := case
+    when length(v_phone) >= 10 then right(v_phone, 10)
+    else null
+  end;
+  v_previous_payment := coalesce(p_previous_payment_amount, 0);
+  if v_previous_payment < 0 then
+    raise exception 'Previous-bill payment must be zero or positive';
+  end if;
+  if v_previous_payment > 0 and v_clean_phone is null then
+    raise exception 'A valid customer phone number is required to pay previous bills';
+  end if;
 
   select * into v_invoice
   from public.invoices i
@@ -254,12 +295,27 @@ begin
       + coalesce((select sum(e.refund_amount) from public.exchanges e where e.new_invoice_id = v_invoice.id), 0)
       + coalesce((select sum(ie.refund_amount) from public.invoice_exchanges ie where ie.invoice_id = v_invoice.id), 0);
 
+    select coalesce(sum(greatest(
+      i.total
+      - coalesce((select sum(p.amount) from public.invoice_payments p where p.invoice_id = i.id), 0)
+      - coalesce((select sum(r.credit_amount) from public.returns r where r.invoice_id = i.id), 0)
+      + coalesce((select sum(e.refund_amount) from public.exchanges e where e.new_invoice_id = i.id), 0)
+      + coalesce((select sum(ie.refund_amount) from public.invoice_exchanges ie where ie.invoice_id = i.id), 0),
+      0
+    )), 0)
+    into v_previous_total_due
+    from public.invoices i
+    where i.customer_phone = v_clean_phone
+      and i.id <> v_invoice.id;
+
     return jsonb_build_object(
       'invoice_number', v_invoice.invoice_number,
       'public_token', v_invoice.public_token,
       'total', v_invoice.total,
       'amount_paid', v_total_paid,
-      'balance_due', greatest(v_invoice.total - v_total_paid - v_return_value, 0)
+      'balance_due', greatest(v_invoice.total - v_total_paid - v_return_value, 0),
+      'previous_amount_paid', v_previous_payment,
+      'previous_balance_due', v_previous_total_due
     );
   end if;
 
@@ -271,14 +327,32 @@ begin
     raise exception 'No sarees selected';
   end if;
 
-  v_phone := regexp_replace(coalesce(p_customer_phone,''), '[^0-9]', '', 'g');
-  v_clean_phone := case
-    when length(v_phone) >= 10 then right(v_phone, 10)
-    else null
-  end;
-
   if p_discount is null or p_discount < 0 then
     raise exception 'Discount must be zero or positive';
+  end if;
+
+  if v_previous_payment > 0 then
+    perform i.id
+    from public.invoices i
+    where i.customer_phone = v_clean_phone
+    order by i.created_at, i.id
+    for update;
+  end if;
+
+  select coalesce(sum(greatest(
+    i.total
+    - coalesce((select sum(p.amount) from public.invoice_payments p where p.invoice_id = i.id), 0)
+    - coalesce((select sum(r.credit_amount) from public.returns r where r.invoice_id = i.id), 0)
+    + coalesce((select sum(e.refund_amount) from public.exchanges e where e.new_invoice_id = i.id), 0)
+    + coalesce((select sum(ie.refund_amount) from public.invoice_exchanges ie where ie.invoice_id = i.id), 0),
+    0
+  )), 0)
+  into v_previous_total_due
+  from public.invoices i
+  where i.customer_phone = v_clean_phone;
+
+  if v_previous_payment > v_previous_total_due then
+    raise exception 'Previous-bill payment exceeds the outstanding balance of %', v_previous_total_due;
   end if;
 
   select count(*), coalesce(sum(s.price), 0)
@@ -333,14 +407,75 @@ begin
   set status = 'sold', sold_at = now()
   where s.id = any(v_ids);
 
+  v_previous_remaining := v_previous_payment;
+  for v_previous_invoice in
+    select
+      i.id,
+      greatest(
+        i.total
+        - coalesce((select sum(p.amount) from public.invoice_payments p where p.invoice_id = i.id), 0)
+        - coalesce((select sum(r.credit_amount) from public.returns r where r.invoice_id = i.id), 0)
+        + coalesce((select sum(e.refund_amount) from public.exchanges e where e.new_invoice_id = i.id), 0)
+        + coalesce((select sum(ie.refund_amount) from public.invoice_exchanges ie where ie.invoice_id = i.id), 0),
+        0
+      ) as balance_due
+    from public.invoices i
+    where i.customer_phone = v_clean_phone
+      and i.id <> v_invoice.id
+    order by i.created_at, i.id
+  loop
+    exit when v_previous_remaining <= 0;
+    v_previous_allocation := least(v_previous_invoice.balance_due, v_previous_remaining);
+    if v_previous_allocation > 0 then
+      insert into public.invoice_payments (invoice_id, amount, payment_method)
+      values (v_previous_invoice.id, v_previous_allocation, p_payment_method);
+      v_previous_remaining := v_previous_remaining - v_previous_allocation;
+    end if;
+  end loop;
+
+  if v_previous_remaining > 0 then
+    raise exception 'Previous-bill balances changed; refresh the customer balance and retry';
+  end if;
+
+  v_previous_balance_after := greatest(v_previous_total_due - v_previous_payment, 0);
+
   return jsonb_build_object(
     'invoice_number', v_invoice.invoice_number,
     'public_token', v_invoice.public_token,
     'total', v_invoice.total,
     'amount_paid', v_amount_paid,
-    'balance_due', v_total - v_amount_paid
+    'balance_due', v_total - v_amount_paid,
+    'previous_amount_paid', v_previous_payment,
+    'previous_balance_due', v_previous_balance_after
   );
 end;
+$$;
+
+-- Keep the existing RPC shape for clients that do not send prior-bill payments.
+create or replace function public.complete_sale(
+  p_idempotency_key uuid,
+  p_saree_ids text[],
+  p_customer_name text,
+  p_customer_phone text,
+  p_payment_method text,
+  p_discount numeric,
+  p_amount_paid numeric
+)
+returns jsonb
+language sql
+security definer
+set search_path = ''
+as $$
+  select public.complete_sale(
+    p_idempotency_key,
+    p_saree_ids,
+    p_customer_name,
+    p_customer_phone,
+    p_payment_method,
+    p_discount,
+    p_amount_paid,
+    0
+  );
 $$;
 
 -- Preserve the old fully-paid RPC signature for clients not yet upgraded.
@@ -364,14 +499,17 @@ as $$
     p_customer_phone,
     p_payment_method,
     p_discount,
-    null
+    null,
+    0
   );
 $$;
 
 revoke execute on function public.complete_sale(uuid, text[], text, text, text, numeric) from public, anon;
 revoke execute on function public.complete_sale(uuid, text[], text, text, text, numeric, numeric) from public, anon;
+revoke execute on function public.complete_sale(uuid, text[], text, text, text, numeric, numeric, numeric) from public, anon;
 grant execute on function public.complete_sale(uuid, text[], text, text, text, numeric) to authenticated;
 grant execute on function public.complete_sale(uuid, text[], text, text, text, numeric, numeric) to authenticated;
+grant execute on function public.complete_sale(uuid, text[], text, text, text, numeric, numeric, numeric) to authenticated;
 
 drop function if exists public.complete_exchange(uuid, text[], text, text, numeric, text, numeric, text, text);
 
@@ -822,6 +960,104 @@ $$;
 
 revoke execute on function public.record_invoice_payment(uuid, numeric, text) from public, anon;
 grant execute on function public.record_invoice_payment(uuid, numeric, text) to authenticated;
+
+-- Corrects a saved payment while preserving the previous values for audit.
+create or replace function public.update_invoice_payment(
+  p_payment_id uuid,
+  p_amount numeric,
+  p_payment_method text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_invoice public.invoices%rowtype;
+  v_payment public.invoice_payments%rowtype;
+  v_total_paid numeric(10,2);
+  v_other_paid numeric(10,2);
+  v_return_credits numeric(10,2);
+  v_exchange_refunds numeric(10,2);
+  v_max_payment numeric(10,2);
+  v_balance_due numeric(10,2);
+begin
+  if not public.is_admin() then
+    raise exception 'Unauthorized';
+  end if;
+  if p_amount is null or p_amount <= 0 then
+    raise exception 'Corrected payment must be greater than zero';
+  end if;
+  if p_payment_method is null or p_payment_method not in ('UPI', 'Cash', 'Card', 'Exchange') then
+    raise exception 'Invalid payment method';
+  end if;
+
+  select i.* into v_invoice
+  from public.invoices i
+  join public.invoice_payments p on p.invoice_id = i.id
+  where p.id = p_payment_id
+  for update of i;
+  if not found then
+    raise exception 'Invoice payment not found';
+  end if;
+
+  select * into v_payment
+  from public.invoice_payments p
+  where p.id = p_payment_id
+    and p.invoice_id = v_invoice.id
+  for update;
+  if not found then
+    raise exception 'Invoice payment not found';
+  end if;
+
+  select coalesce(sum(p.amount), 0)
+  into v_total_paid
+  from public.invoice_payments p
+  where p.invoice_id = v_invoice.id;
+
+  select coalesce(sum(r.credit_amount), 0)
+  into v_return_credits
+  from public.returns r
+  where r.invoice_id = v_invoice.id;
+
+  select
+    coalesce((select sum(e.refund_amount) from public.exchanges e where e.new_invoice_id = v_invoice.id), 0)
+    + coalesce((select sum(ie.refund_amount) from public.invoice_exchanges ie where ie.invoice_id = v_invoice.id), 0)
+  into v_exchange_refunds;
+
+  v_other_paid := v_total_paid - v_payment.amount;
+  v_max_payment := greatest(v_invoice.total - v_other_paid - v_return_credits + v_exchange_refunds, 0);
+  if p_amount > v_max_payment then
+    raise exception 'Corrected payment exceeds the maximum allowed amount of %', v_max_payment;
+  end if;
+
+  if p_amount <> v_payment.amount or p_payment_method <> v_payment.payment_method then
+    insert into public.invoice_payment_edits (
+      invoice_id, payment_id, previous_amount, new_amount,
+      previous_method, new_method, edited_by
+    ) values (
+      v_invoice.id, v_payment.id, v_payment.amount, p_amount,
+      v_payment.payment_method, p_payment_method, auth.uid()
+    );
+
+    update public.invoice_payments
+    set amount = p_amount,
+        payment_method = p_payment_method
+    where id = v_payment.id;
+  end if;
+
+  v_total_paid := v_other_paid + p_amount;
+  v_balance_due := greatest(v_invoice.total - v_total_paid - v_return_credits + v_exchange_refunds, 0);
+
+  return jsonb_build_object(
+    'amount_paid', v_total_paid,
+    'balance_due', v_balance_due
+  );
+end;
+$$;
+
+revoke execute on function public.update_invoice_payment(uuid, numeric, text) from public, anon;
+grant execute on function public.update_invoice_payment(uuid, numeric, text) to authenticated;
 
 -- Public receipt lookup exposes no phone number or other invoice-private fields.
 create or replace function public.get_bill_by_token(p_token uuid)

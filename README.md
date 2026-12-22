@@ -21,7 +21,7 @@ Admin login credentials belong in Supabase Auth, not GitHub Secrets. Vercel cann
 
 ## Payments and exchanges
 
-The POS records full, partial, or deferred payments. Admins can add later payments from Past Bills and export customer, bill, payment, and exchange details to Excel. Selecting **Exchange** prompts for the previously sold saree code. The original saree must have been sold within the last 30 days; its sale history remains available. The old item is replaced on its original invoice, the replacement price updates the invoice total, and payments already received are preserved. Any resulting unpaid balance remains due; only an overpayment is refunded using the selected method.
+The POS records full, partial, or deferred payments. Entering a customer's WhatsApp number looks up previous invoices and shows their outstanding balance. During checkout, staff can pay previous bills and today's bill together, pay previous bills only, pay today's bill only, or enter a custom split; combined payments are applied to the oldest previous bills first. Admins can add later payments or correct a saved payment from Past Bills; corrections retain the previous and updated values in the payment history. Customer, bill, payment, and exchange details can be exported to Excel. Selecting **Exchange** prompts for the previously sold saree code. The original saree must have been sold within the last 30 days; its sale history remains available. The old item is replaced on its original invoice, the replacement price updates the invoice total, and payments already received are preserved. Any resulting unpaid balance remains due; only an overpayment is refunded using the selected method.
 
 ## Local setup
 

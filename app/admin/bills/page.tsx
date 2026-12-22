@@ -14,9 +14,20 @@ type Item = {
 
 /** A payment received for an invoice, including any later installments. */
 type Payment = {
+  id: string;
   amount: number;
   payment_method: string;
   paid_at: string;
+};
+
+type PaymentEdit = {
+  id: string;
+  payment_id: string;
+  previous_amount: number;
+  new_amount: number;
+  previous_method: string;
+  new_method: string;
+  edited_at: string;
 };
 
 /** A return's cash refund and any amount applied against credit due. */
@@ -58,6 +69,7 @@ type Invoice = {
   created_at: string;
   invoice_items: Item[];
   invoice_payments: Payment[];
+  invoice_payment_edits: PaymentEdit[];
   returns: ReturnEntry[];
   exchanges: ExchangeEntry | null;
   invoice_exchanges: InvoiceExchangeEntry[];
@@ -91,10 +103,15 @@ export default function BillsPage() {
   const [paymentMethod, setPaymentMethod] = useState("UPI");
   const [paymentError, setPaymentError] = useState("");
   const [paymentLoading, setPaymentLoading] = useState(false);
+  const [editingPayment, setEditingPayment] = useState<{ invoice: Invoice; payment: Payment } | null>(null);
+  const [editedPaymentAmount, setEditedPaymentAmount] = useState(0);
+  const [editedPaymentMethod, setEditedPaymentMethod] = useState("UPI");
+  const [editPaymentError, setEditPaymentError] = useState("");
+  const [editPaymentLoading, setEditPaymentLoading] = useState(false);
 
   const fetchInvoices = useCallback(() => supabase
       .from("invoices")
-      .select("id,invoice_number,public_token,customer_name,customer_phone,payment_method,subtotal,discount,total,created_at,invoice_items(id,saree_id,price,status),invoice_payments(amount,payment_method,paid_at),returns(refund_amount,credit_amount),exchanges!exchanges_new_invoice_id_fkey(old_saree_id,trade_in_value,credit_applied,refund_amount,refund_method),invoice_exchanges(id,old_saree_id,new_saree_ids,old_item_price,total_before,total_after,refund_amount,refund_method)")
+      .select("id,invoice_number,public_token,customer_name,customer_phone,payment_method,subtotal,discount,total,created_at,invoice_items(id,saree_id,price,status),invoice_payments(id,amount,payment_method,paid_at),invoice_payment_edits(id,payment_id,previous_amount,new_amount,previous_method,new_method,edited_at),returns(refund_amount,credit_amount),exchanges!exchanges_new_invoice_id_fkey(old_saree_id,trade_in_value,credit_applied,refund_amount,refund_method),invoice_exchanges(id,old_saree_id,new_saree_ids,old_item_price,total_before,total_after,refund_amount,refund_method)")
       .order("created_at", { ascending: false })
       .limit(200), [supabase]);
 
@@ -137,6 +154,13 @@ export default function BillsPage() {
     setPaymentError("");
   }
 
+  function openEditPayment(invoice: Invoice, payment: Payment) {
+    setEditingPayment({ invoice, payment });
+    setEditedPaymentAmount(Number(payment.amount));
+    setEditedPaymentMethod(payment.payment_method);
+    setEditPaymentError("");
+  }
+
   async function submitPayment() {
     if (!paymentInvoice) return;
     setPaymentLoading(true);
@@ -164,6 +188,36 @@ export default function BillsPage() {
       setPaymentError(error instanceof Error ? error.message : "Could not record payment.");
     } finally {
       setPaymentLoading(false);
+    }
+  }
+
+  async function submitPaymentEdit() {
+    if (!editingPayment) return;
+    setEditPaymentLoading(true);
+    setEditPaymentError("");
+    try {
+      const { data, error } = await supabase.rpc("update_invoice_payment", {
+        p_payment_id: editingPayment.payment.id,
+        p_amount: editedPaymentAmount,
+        p_payment_method: editedPaymentMethod,
+      });
+      if (error) {
+        setEditPaymentError(error.message);
+        return;
+      }
+      if (!data) {
+        setEditPaymentError("Payment was not updated. No result was returned.");
+        return;
+      }
+
+      const result = data as { amount_paid: number; balance_due: number };
+      setMessage(`Payment updated. Remaining balance: ${formatINR(Number(result.balance_due))}.`);
+      setEditingPayment(null);
+      await load();
+    } catch (error) {
+      setEditPaymentError(error instanceof Error ? error.message : "Could not update payment.");
+    } finally {
+      setEditPaymentLoading(false);
     }
   }
 
@@ -270,10 +324,13 @@ export default function BillsPage() {
                     <h3 className="text-sm font-bold">Payment history</h3>
                     {invoice.invoice_payments.length ? (
                       <ul className="mt-2 space-y-1 text-sm">
-                        {invoice.invoice_payments.map((payment, index) => (
-                          <li key={`${invoice.id}-payment-${index}`} className="flex justify-between gap-3">
+                        {invoice.invoice_payments.map((payment) => (
+                          <li key={payment.id} className="flex items-center justify-between gap-3">
                             <span>{payment.payment_method} · {new Date(payment.paid_at).toLocaleDateString("en-IN")}</span>
-                            <span className="font-semibold">{formatINR(Number(payment.amount))}</span>
+                            <span className="flex items-center gap-3">
+                              <strong>{formatINR(Number(payment.amount))}</strong>
+                              <button onClick={() => openEditPayment(invoice, payment)} className="text-xs font-semibold text-emerald-800 underline">Edit</button>
+                            </span>
                           </li>
                         ))}
                       </ul>
@@ -283,6 +340,20 @@ export default function BillsPage() {
                       <span>Due {formatINR(balance.due)}</span>
                     </div>
                   </div>
+                  {invoice.invoice_payment_edits.length > 0 && (
+                    <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                      <h3 className="text-sm font-bold">Payment corrections</h3>
+                      <ul className="mt-2 space-y-1 text-xs text-stone-700">
+                        {invoice.invoice_payment_edits.map((edit) => (
+                          <li key={edit.id}>
+                            {formatINR(Number(edit.previous_amount))} → {formatINR(Number(edit.new_amount))}
+                            {edit.previous_method !== edit.new_method ? ` · ${edit.previous_method} → ${edit.new_method}` : ""}
+                            {" · "}{new Date(edit.edited_at).toLocaleString("en-IN")}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   {invoice.exchanges && (
                     <div className="mt-3 rounded-lg bg-emerald-50 p-3 text-sm">
                       <p className="font-semibold">Exchange · old saree {invoice.exchanges.old_saree_id}</p>
@@ -347,6 +418,38 @@ export default function BillsPage() {
               <button onClick={() => setPaymentInvoice(null)} disabled={paymentLoading} className="rounded-lg border py-3 font-semibold">Cancel</button>
               <button onClick={submitPayment} disabled={paymentLoading || paymentAmount <= 0} className="rounded-lg bg-emerald-900 py-3 font-semibold text-white disabled:opacity-50">
                 {paymentLoading ? "Saving..." : "Save Payment"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editingPayment && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4">
+          <div className="w-full max-w-md rounded-t-2xl bg-white p-5 sm:rounded-2xl">
+            <h2 className="text-lg font-bold">Edit payment · {editingPayment.invoice.invoice_number}</h2>
+            <p className="mt-1 text-sm text-stone-600">{editingPayment.invoice.customer_name}</p>
+            <p className="mt-1 text-sm">Current balance due: <strong>{formatINR(getInvoiceBalance(editingPayment.invoice).due)}</strong></p>
+            <p className="mt-1 text-xs text-stone-600">The correction is saved in payment history.</p>
+            {editPaymentError && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{editPaymentError}</p>}
+            <label className="mt-4 block text-sm font-medium">Corrected amount paid (₹)</label>
+            <input
+              type="number"
+              min="0.01"
+              max={Number(editingPayment.payment.amount) + getInvoiceBalance(editingPayment.invoice).due}
+              step="0.01"
+              value={editedPaymentAmount}
+              onChange={(e) => setEditedPaymentAmount(Number(e.target.value) || 0)}
+              className="mt-1 w-full rounded-lg border px-3 py-2"
+            />
+            <label className="mt-3 block text-sm font-medium">Payment method</label>
+            <select value={editedPaymentMethod} onChange={(e) => setEditedPaymentMethod(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2">
+              {["UPI", "Cash", "Card", "Exchange"].map((method) => <option key={method}>{method}</option>)}
+            </select>
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button onClick={() => setEditingPayment(null)} disabled={editPaymentLoading} className="rounded-lg border py-3 font-semibold">Cancel</button>
+              <button onClick={submitPaymentEdit} disabled={editPaymentLoading || editedPaymentAmount <= 0} className="rounded-lg bg-emerald-900 py-3 font-semibold text-white disabled:opacity-50">
+                {editPaymentLoading ? "Saving..." : "Save Correction"}
               </button>
             </div>
           </div>
