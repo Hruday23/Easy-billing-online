@@ -33,10 +33,10 @@ export default function LoginPage() {
         <h1 className="text-2xl font-bold text-emerald-900">Bharathi Prints</h1>
         <p className="mt-1 text-sm text-stone-500">Admin sign in</p>
         {error && <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-        <label className="mt-5 block text-sm font-medium">Email</label>
-        <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-3" />
-        <label className="mt-4 block text-sm font-medium">Password</label>
-        <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-3" />
+        <label className="mt-5 block text-sm font-medium text-stone-900">Email</label>
+        <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-3 text-black placeholder:text-stone-400" />
+        <label className="mt-4 block text-sm font-medium text-stone-900">Password</label>
+        <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} className="mt-1 w-full rounded-lg border bg-white px-3 py-3 text-black placeholder:text-stone-400" />
         <button disabled={loading} className="mt-6 w-full rounded-lg bg-emerald-800 py-3 font-semibold text-white disabled:opacity-60">
           {loading ? "Signing in..." : "Sign in"}
         </button>
