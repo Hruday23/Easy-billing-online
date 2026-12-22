@@ -7,6 +7,24 @@ export const dynamic = "force-dynamic";
 
 /** Public-safe line item returned by get_bill_by_token. */
 type BillItem = { saree_id: string; name: string; fabric: string; price: number; status: "sold" | "returned" };
+type BillPayment = { amount: number; payment_method: string; paid_at: string };
+type BillExchange = {
+  old_saree_id: string;
+  trade_in_value: number;
+  credit_applied: number;
+  refund_amount: number;
+  refund_method: string;
+};
+type BillInvoiceExchange = {
+  old_saree_id: string;
+  new_saree_ids: string[];
+  old_item_price: number;
+  total_before: number;
+  total_after: number;
+  refund_amount: number;
+  refund_method: string;
+  created_at: string;
+};
 
 /**
  * Displays a public, read-only cash memo matched by a secret public token.
@@ -24,6 +42,11 @@ export default async function PublicBillPage({ params }: { params: Promise<{ tok
     subtotal: number;
     discount: number;
     total: number;
+    amount_paid: number;
+    balance_due: number;
+    payments: BillPayment[];
+    exchange: BillExchange | null;
+    invoice_exchanges: BillInvoiceExchange[];
     created_at: string;
     items: BillItem[];
   };
@@ -56,8 +79,42 @@ export default async function PublicBillPage({ params }: { params: Promise<{ tok
           <div className="flex justify-between"><span>Subtotal</span><span>{formatINR(Number(bill.subtotal))}</span></div>
           <div className="flex justify-between"><span>Discount</span><span>-{formatINR(Number(bill.discount))}</span></div>
           <div className="flex justify-between border-t pt-2 text-lg font-bold"><span>Total</span><span>{formatINR(Number(bill.total))}</span></div>
-          <div className="flex justify-between"><span>Payment</span><span>{bill.payment_method}</span></div>
+          <div className="flex justify-between"><span>Paid</span><span>{formatINR(Number(bill.amount_paid))}</span></div>
+          <div className="flex justify-between font-semibold"><span>Balance due</span><span>{formatINR(Number(bill.balance_due))}</span></div>
+          {bill.payments.length > 0 ? (
+            <div className="border-t pt-2">
+              <p className="font-semibold">Payments received</p>
+              {bill.payments.map((payment, index) => (
+                <p key={`${payment.paid_at}-${index}`} className="flex justify-between">
+                  <span>{payment.payment_method} · {new Date(payment.paid_at).toLocaleDateString("en-IN")}</span>
+                  <span>{formatINR(Number(payment.amount))}</span>
+                </p>
+              ))}
+            </div>
+          ) : <p className="text-right">{Number(bill.balance_due) > 0 ? "Pay later" : "No payment required"}</p>}
         </div>
+        {bill.exchange && (
+          <div className="ml-auto mt-4 max-w-xs rounded-lg bg-emerald-50 p-3 text-sm">
+            <p className="font-semibold">Exchange</p>
+            <p>Old saree: {bill.exchange.old_saree_id}</p>
+            <p>Trade-in value: {formatINR(Number(bill.exchange.trade_in_value))}</p>
+            <p>Applied to this bill: {formatINR(Number(bill.exchange.credit_applied))}</p>
+            {Number(bill.exchange.refund_amount) > 0 && (
+              <p>Refunded ({bill.exchange.refund_method}): {formatINR(Number(bill.exchange.refund_amount))}</p>
+            )}
+          </div>
+        )}
+        {bill.invoice_exchanges.map((exchange) => (
+          <div key={`${exchange.old_saree_id}-${exchange.created_at}`} className="ml-auto mt-4 max-w-xs rounded-lg bg-emerald-50 p-3 text-sm">
+            <p className="font-semibold">Exchange</p>
+            <p>Returned: {exchange.old_saree_id} ({formatINR(Number(exchange.old_item_price))})</p>
+            <p>Replacement: {exchange.new_saree_ids.join(", ")}</p>
+            <p>Invoice total: {formatINR(Number(exchange.total_before))} → {formatINR(Number(exchange.total_after))}</p>
+            {Number(exchange.refund_amount) > 0 && (
+              <p>Refunded ({exchange.refund_method}): {formatINR(Number(exchange.refund_amount))}</p>
+            )}
+          </div>
+        ))}
         <PrintButton />
       </article>
     </main>

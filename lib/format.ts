@@ -20,11 +20,14 @@ type WhatsAppBillParams = {
   phone: string;
   customerName?: string | null;
   invoiceNumber: string;
-  items: Array<{ sareeId: string; name?: string; price: number }>;
+  items: Array<{ sareeId: string; name?: string; price: number; status?: "sold" | "returned" }>;
   subtotal: number;
   discount: number;
   total: number;
+  amountPaid?: number;
+  balanceDue?: number;
   paymentMethod: string;
+  exchangeSummary?: string | null;
   billUrl: string;
 };
 
@@ -40,7 +43,10 @@ export function buildWhatsAppBillUrl({
   subtotal,
   discount,
   total,
+  amountPaid,
+  balanceDue,
   paymentMethod,
+  exchangeSummary,
   billUrl,
 }: WhatsAppBillParams): string {
   const normalizedPhone = normalizePhone(phone);
@@ -52,14 +58,17 @@ export function buildWhatsAppBillUrl({
 
   if (customerName?.trim()) lines.push(`Customer: ${customerName.trim()}`);
   lines.push("", ...items.map((item, index) =>
-    `${index + 1}. ${item.sareeId}${item.name ? ` - ${item.name}` : ""}: ${formatINR(item.price)}`
+    `${index + 1}. ${item.sareeId}${item.name ? ` - ${item.name}` : ""}${item.status === "returned" ? " (RETURNED)" : ""}: ${formatINR(item.price)}`
   ));
   lines.push(
     "",
     `Subtotal: ${formatINR(subtotal)}`,
     `Discount: ${formatINR(discount)}`,
     `Total: ${formatINR(total)}`,
+    ...(amountPaid !== undefined ? [`Paid: ${formatINR(amountPaid)}`] : []),
+    ...(balanceDue !== undefined ? [`Balance due: ${formatINR(balanceDue)}`] : []),
     `Payment: ${paymentMethod}`,
+    ...(exchangeSummary ? [`Exchange: ${exchangeSummary}`] : []),
     "",
     `View / print bill: ${billUrl}`
   );

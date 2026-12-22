@@ -6,6 +6,7 @@ A mobile-first inventory, POS, returns, and public digital receipt app built wit
 
 1. Create a Supabase project.
 2. Open the SQL Editor and run `supabase/schema.sql`.
+   If the schema was already installed, run the updated file again to add payment tracking, exchanges, and required grants. Existing invoices are initialized as fully paid.
 3. In Supabase Auth, create exactly one admin user with the intended login email and a strong password.
 4. Add that user's UUID and email to `admin_users`:
    ```sql
@@ -17,6 +18,10 @@ A mobile-first inventory, POS, returns, and public digital receipt app built wit
 6. The app has no signup page. `/admin/*` requires a Supabase login and a matching `admin_users` row; knowing the URL alone grants no access.
 
 Admin login credentials belong in Supabase Auth, not GitHub Secrets. Vercel cannot read GitHub Actions secrets at runtime, and putting a shared password in frontend code or public environment variables would expose it. GitHub Secrets are only used here for the non-login `APP_URL` workflow setting.
+
+## Payments and exchanges
+
+The POS records full, partial, or deferred payments. Admins can add later payments from Past Bills and export customer, bill, payment, and exchange details to Excel. Selecting **Exchange** prompts for the previously sold saree code. The original saree must have been sold within the last 30 days; its sale history remains available. The old item is replaced on its original invoice, the replacement price updates the invoice total, and payments already received are preserved. Any resulting unpaid balance remains due; only an overpayment is refunded using the selected method.
 
 ## Local setup
 
