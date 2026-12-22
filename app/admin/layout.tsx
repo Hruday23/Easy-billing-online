@@ -31,13 +31,14 @@ export default async function AdminLayout({ children }: { children: React.ReactN
 
   return (
     <div className="min-h-screen bg-stone-50 pb-20 md:pb-0">
-      <header className="no-print hidden border-b bg-white px-6 py-4 md:block">
-        <div className="mx-auto flex max-w-6xl items-center justify-between">
-          <span className="font-bold text-emerald-900">Bharathi Prints</span>
-          <nav className="flex gap-6 text-sm font-medium">
-            <Link href="/admin/pos">POS</Link>
-            <Link href="/admin/stock">Stock</Link>
-            <Link href="/admin/bills">Bills</Link>
+      <header className="no-print sticky top-0 z-30 border-b bg-white px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-6xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <Link href="/admin/pos" className="shrink-0 font-bold text-emerald-900">Bharathi Prints</Link>
+          <nav aria-label="Admin pages" className="-mx-4 flex gap-2 overflow-x-auto px-4 text-sm font-semibold sm:mx-0 sm:px-0">
+            <Link className="whitespace-nowrap rounded-lg px-3 py-2 text-stone-800 hover:bg-stone-100" href="/admin/pos">New Sale / Receipt</Link>
+            <Link className="whitespace-nowrap rounded-lg px-3 py-2 text-stone-800 hover:bg-stone-100" href="/admin/stock">Stock</Link>
+            <Link className="whitespace-nowrap rounded-lg bg-emerald-800 px-3 py-2 text-white hover:bg-emerald-900" href="/admin/stock?add=1">+ Add Saree</Link>
+            <Link className="whitespace-nowrap rounded-lg px-3 py-2 text-stone-800 hover:bg-stone-100" href="/admin/bills">Bills</Link>
           </nav>
         </div>
       </header>

@@ -109,6 +109,19 @@ drop policy if exists "admins all returns" on public.returns;
 create policy "admins all returns" on public.returns
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
 
+-- Table grants enable API operations; RLS still limits authenticated access to admins.
+grant usage on schema public to anon, authenticated;
+grant select on public.sarees to anon;
+grant select, insert, update, delete on public.sarees to authenticated;
+grant select, insert, update, delete on public.admin_users to authenticated;
+grant select, insert, update, delete on public.invoices to authenticated;
+grant select, insert, update, delete on public.invoice_items to authenticated;
+grant select, insert, update, delete on public.returns to authenticated;
+grant usage on sequence public.saree_id_seq to authenticated;
+
+revoke execute on function public.is_admin() from public, anon;
+grant execute on function public.is_admin() to authenticated;
+
 -- Atomically locks available sarees, records an invoice, and marks them sold.
 -- Repeating the same idempotency key returns its original invoice result.
 create or replace function public.complete_sale(
