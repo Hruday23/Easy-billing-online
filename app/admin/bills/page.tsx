@@ -93,18 +93,19 @@ export default function BillsPage() {
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [returnItem, setReturnItem] = useState<{ invoice: Invoice; item: Item } | null>(null);
-  const [refundAmount, setRefundAmount] = useState(0);
+  const [refundAmount, setRefundAmount] = useState("0");
   const [refundMethod, setRefundMethod] = useState("UPI");
+  const [returnError, setReturnError] = useState("");
   const [reason, setReason] = useState("");
   const [damaged, setDamaged] = useState(false);
   const [message, setMessage] = useState("");
   const [paymentInvoice, setPaymentInvoice] = useState<Invoice | null>(null);
-  const [paymentAmount, setPaymentAmount] = useState(0);
+  const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("UPI");
   const [paymentError, setPaymentError] = useState("");
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [editingPayment, setEditingPayment] = useState<{ invoice: Invoice; payment: Payment } | null>(null);
-  const [editedPaymentAmount, setEditedPaymentAmount] = useState(0);
+  const [editedPaymentAmount, setEditedPaymentAmount] = useState("");
   const [editedPaymentMethod, setEditedPaymentMethod] = useState("UPI");
   const [editPaymentError, setEditPaymentError] = useState("");
   const [editPaymentLoading, setEditPaymentLoading] = useState(false);
@@ -151,26 +152,36 @@ export default function BillsPage() {
 
   function openPayment(invoice: Invoice) {
     setPaymentInvoice(invoice);
-    setPaymentAmount(getInvoiceBalance(invoice).due);
+    setPaymentAmount(String(getInvoiceBalance(invoice).due));
     setPaymentMethod("UPI");
     setPaymentError("");
   }
 
   function openEditPayment(invoice: Invoice, payment: Payment) {
     setEditingPayment({ invoice, payment });
-    setEditedPaymentAmount(Number(payment.amount));
+    setEditedPaymentAmount(String(payment.amount));
     setEditedPaymentMethod(payment.payment_method);
     setEditPaymentError("");
   }
 
   async function submitPayment() {
     if (!paymentInvoice) return;
+    const amount = Number(paymentAmount);
+    const balanceDue = getInvoiceBalance(paymentInvoice).due;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setPaymentError("Enter a payment amount greater than zero.");
+      return;
+    }
+    if (amount > balanceDue) {
+      setPaymentError(`Payment cannot exceed the remaining balance of ${formatINR(balanceDue)}.`);
+      return;
+    }
     setPaymentLoading(true);
     setPaymentError("");
     try {
       const { data, error } = await supabase.rpc("record_invoice_payment", {
         p_invoice_id: paymentInvoice.id,
-        p_amount: paymentAmount,
+        p_amount: amount,
         p_payment_method: paymentMethod,
       });
       if (error) {
@@ -195,12 +206,22 @@ export default function BillsPage() {
 
   async function submitPaymentEdit() {
     if (!editingPayment) return;
+    const amount = Number(editedPaymentAmount);
+    const maxAmount = Number(editingPayment.payment.amount) + getInvoiceBalance(editingPayment.invoice).due;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setEditPaymentError("Enter a corrected payment amount greater than zero.");
+      return;
+    }
+    if (amount > maxAmount) {
+      setEditPaymentError(`Corrected amount cannot exceed ${formatINR(maxAmount)}.`);
+      return;
+    }
     setEditPaymentLoading(true);
     setEditPaymentError("");
     try {
       const { data, error } = await supabase.rpc("update_invoice_payment", {
         p_payment_id: editingPayment.payment.id,
-        p_amount: editedPaymentAmount,
+        p_amount: amount,
         p_payment_method: editedPaymentMethod,
       });
       if (error) {
@@ -246,8 +267,9 @@ export default function BillsPage() {
     const itemShare = Number(invoice.subtotal) > 0 ? Number(item.price) / Number(invoice.subtotal) : 0;
     const proRatedRefund = Math.max(0, Number(item.price) - Number(invoice.discount) * itemShare);
     setReturnItem({ invoice, item });
-    setRefundAmount(Number(proRatedRefund.toFixed(2)));
+    setRefundAmount(proRatedRefund.toFixed(2));
     setRefundMethod("UPI");
+    setReturnError("");
     setReason("");
     setDamaged(false);
   }
@@ -255,15 +277,21 @@ export default function BillsPage() {
   /** Calls the return_saree RPC and reloads invoice information. */
   async function submitReturn() {
     if (!returnItem) return;
+    setReturnError("");
+    const amount = Number(refundAmount);
+    if (!Number.isFinite(amount) || amount < 0) {
+      setReturnError("Enter a return value of zero or more.");
+      return;
+    }
     const { data, error } = await supabase.rpc("return_saree", {
       p_invoice_id: returnItem.invoice.id,
       p_saree_id: returnItem.item.saree_id,
-      p_refund_amount: refundAmount,
+      p_refund_amount: amount,
       p_refund_method: refundMethod,
       p_reason: reason || null,
       p_mark_damaged: damaged,
     });
-    if (error) setMessage(error.message);
+    if (error) setReturnError(error.message);
     else {
       const result = data as { credit_applied: number; refund_amount: number };
       setMessage(
@@ -411,8 +439,9 @@ export default function BillsPage() {
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4">
           <div className="w-full max-w-md rounded-t-2xl bg-white p-5 sm:rounded-2xl">
             <h2 className="text-lg font-bold">Return {returnItem.item.saree_id}</h2>
+            {returnError && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{returnError}</p>}
             <label className="mt-4 block text-sm font-medium">Return Value / Credit (₹)</label>
-            <input type="number" min="0" step="0.01" value={refundAmount} onChange={(e) => setRefundAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+            <input type="number" min="0" step="0.01" value={refundAmount} onChange={(e) => setRefundAmount(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
             <p className="mt-1 text-xs text-stone-600">This first reduces any amount due; only the remainder is refunded using the selected method.</p>
             <label className="mt-3 block text-sm font-medium">Refund Method (if money is owed back)</label>
             <select value={refundMethod} onChange={(e) => setRefundMethod(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2">{["UPI", "Cash", "Exchange Credit"].map((method) => <option key={method}>{method}</option>)}</select>
@@ -432,14 +461,18 @@ export default function BillsPage() {
             <p className="mt-1 text-sm">Balance due: <strong>{formatINR(getInvoiceBalance(paymentInvoice).due)}</strong></p>
             {paymentError && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{paymentError}</p>}
             <label className="mt-4 block text-sm font-medium">Amount received (₹)</label>
-            <input type="number" min="0.01" max={getInvoiceBalance(paymentInvoice).due} step="0.01" value={paymentAmount} onChange={(e) => setPaymentAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+            <input type="number" min="0.01" max={getInvoiceBalance(paymentInvoice).due} step="0.01" value={paymentAmount} onChange={(e) => setPaymentAmount(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+            <div className="mt-1 flex items-center justify-between gap-2 text-xs text-stone-600">
+              <span>Enter any amount up to the balance due.</span>
+              <button type="button" onClick={() => setPaymentAmount(String(getInvoiceBalance(paymentInvoice).due))} className="font-semibold text-emerald-800 underline">Use full balance</button>
+            </div>
             <label className="mt-3 block text-sm font-medium">Payment method</label>
             <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2">
               {["UPI", "Cash", "Card", "Exchange"].map((method) => <option key={method}>{method}</option>)}
             </select>
             <div className="mt-5 grid grid-cols-2 gap-2">
               <button onClick={() => setPaymentInvoice(null)} disabled={paymentLoading} className="rounded-lg border py-3 font-semibold">Cancel</button>
-              <button onClick={submitPayment} disabled={paymentLoading || paymentAmount <= 0} className="rounded-lg bg-emerald-900 py-3 font-semibold text-white disabled:opacity-50">
+              <button onClick={submitPayment} disabled={paymentLoading || !Number.isFinite(Number(paymentAmount)) || Number(paymentAmount) <= 0 || Number(paymentAmount) > getInvoiceBalance(paymentInvoice).due} className="rounded-lg bg-emerald-900 py-3 font-semibold text-white disabled:opacity-50">
                 {paymentLoading ? "Saving..." : "Save Payment"}
               </button>
             </div>
@@ -462,16 +495,35 @@ export default function BillsPage() {
               max={Number(editingPayment.payment.amount) + getInvoiceBalance(editingPayment.invoice).due}
               step="0.01"
               value={editedPaymentAmount}
-              onChange={(e) => setEditedPaymentAmount(Number(e.target.value) || 0)}
+              onChange={(e) => setEditedPaymentAmount(e.target.value)}
               className="mt-1 w-full rounded-lg border px-3 py-2"
             />
+            <div className="mt-1 flex items-center justify-between gap-2 text-xs text-stone-600">
+              <span>Enter any corrected amount up to the allowed maximum.</span>
+              <button
+                type="button"
+                onClick={() => setEditedPaymentAmount(String(Number(editingPayment.payment.amount) + getInvoiceBalance(editingPayment.invoice).due))}
+                className="font-semibold text-emerald-800 underline"
+              >
+                Use maximum
+              </button>
+            </div>
             <label className="mt-3 block text-sm font-medium">Payment method</label>
             <select value={editedPaymentMethod} onChange={(e) => setEditedPaymentMethod(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2">
               {["UPI", "Cash", "Card", "Exchange"].map((method) => <option key={method}>{method}</option>)}
             </select>
             <div className="mt-5 grid grid-cols-2 gap-2">
               <button onClick={() => setEditingPayment(null)} disabled={editPaymentLoading} className="rounded-lg border py-3 font-semibold">Cancel</button>
-              <button onClick={submitPaymentEdit} disabled={editPaymentLoading || editedPaymentAmount <= 0} className="rounded-lg bg-emerald-900 py-3 font-semibold text-white disabled:opacity-50">
+              <button
+                onClick={submitPaymentEdit}
+                disabled={
+                  editPaymentLoading
+                  || !Number.isFinite(Number(editedPaymentAmount))
+                  || Number(editedPaymentAmount) <= 0
+                  || Number(editedPaymentAmount) > Number(editingPayment.payment.amount) + getInvoiceBalance(editingPayment.invoice).due
+                }
+                className="rounded-lg bg-emerald-900 py-3 font-semibold text-white disabled:opacity-50"
+              >
                 {editPaymentLoading ? "Saving..." : "Save Correction"}
               </button>
             </div>

@@ -32,6 +32,12 @@ type CustomerLookupState = {
   error?: string;
 };
 
+function readAmount(value: string | null, fallback: number) {
+  if (value === null) return fallback;
+  const amount = Number(value);
+  return Number.isFinite(amount) ? amount : 0;
+}
+
 /** Product fields used by POS after a saree is looked up. */
 type Saree = {
   id: string;
@@ -53,11 +59,11 @@ export default function PosPage() {
   const [discount, setDiscount] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState("UPI");
   const [paymentAllocation, setPaymentAllocation] = useState<PaymentAllocation>("present");
-  const [amountPaid, setAmountPaid] = useState<number | null>(null);
-  const [combinedAmount, setCombinedAmount] = useState<number | null>(null);
-  const [previousAmount, setPreviousAmount] = useState<number | null>(null);
-  const [splitPreviousAmount, setSplitPreviousAmount] = useState<number | null>(null);
-  const [splitCurrentAmount, setSplitCurrentAmount] = useState<number | null>(null);
+  const [amountPaid, setAmountPaid] = useState<string | null>(null);
+  const [combinedAmount, setCombinedAmount] = useState<string | null>(null);
+  const [previousAmount, setPreviousAmount] = useState<string | null>(null);
+  const [splitPreviousAmount, setSplitPreviousAmount] = useState<string | null>(null);
+  const [splitCurrentAmount, setSplitCurrentAmount] = useState<string | null>(null);
   const [customerInvoices, setCustomerInvoices] = useState<CustomerInvoiceBalance[]>([]);
   const [customerLookup, setCustomerLookup] = useState<CustomerLookupState | null>(null);
   const [oldSareeCode, setOldSareeCode] = useState("");
@@ -95,12 +101,12 @@ export default function PosPage() {
     : "";
   const previousInvoices = customerLookupReady ? customerInvoices : [];
   const previousBalance = previousInvoices.reduce((sum, invoice) => sum + invoice.balance_due, 0);
-  const combinedPayment = combinedAmount ?? previousBalance + total;
-  const splitPreviousInput = splitPreviousAmount ?? previousBalance;
+  const combinedPayment = readAmount(combinedAmount, previousBalance + total);
+  const splitPreviousInput = readAmount(splitPreviousAmount, previousBalance);
   const previousPayment = paymentAllocation === "combined"
     ? Math.min(combinedPayment, previousBalance)
     : paymentAllocation === "previous"
-      ? previousAmount ?? previousBalance
+      ? readAmount(previousAmount, previousBalance)
       : paymentAllocation === "split"
         ? Math.min(splitPreviousInput, previousBalance)
         : 0;
@@ -109,8 +115,8 @@ export default function PosPage() {
     : paymentAllocation === "previous"
       ? 0
       : paymentAllocation === "split"
-        ? (splitCurrentAmount ?? 0) + Math.max(0, splitPreviousInput - previousBalance)
-        : amountPaid ?? total;
+        ? readAmount(splitCurrentAmount, 0) + Math.max(0, splitPreviousInput - previousBalance)
+        : readAmount(amountPaid, total);
   const totalReceived = previousPayment + amountCollected;
   const balanceDue = Math.max(0, total - amountCollected);
 
@@ -516,30 +522,30 @@ export default function PosPage() {
               {paymentAllocation === "combined" ? (
                 <>
                   <label className="mt-3 block text-sm font-medium">Total amount received (₹)</label>
-                  <input type="number" min="0" max={previousBalance + total} step="0.01" value={combinedPayment} onChange={(e) => setCombinedAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  <input type="number" min="0" max={previousBalance + total} step="0.01" value={combinedAmount ?? String(previousBalance + total)} onChange={(e) => setCombinedAmount(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
                   <p className="mt-1 text-xs text-stone-600">Applied to oldest previous bills first, then today’s bill.</p>
                 </>
               ) : paymentAllocation === "previous" ? (
                 <>
                   <label className="mt-3 block text-sm font-medium">Amount toward previous bills (₹)</label>
-                  <input type="number" min="0" max={previousBalance} step="0.01" value={previousAmount ?? previousBalance} onChange={(e) => setPreviousAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  <input type="number" min="0" max={previousBalance} step="0.01" value={previousAmount ?? String(previousBalance)} onChange={(e) => setPreviousAmount(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
                   <p className="mt-1 text-xs text-stone-600">Today’s sarees will remain unpaid.</p>
                 </>
               ) : paymentAllocation === "split" ? (
                 <>
                   <label className="mt-3 block text-sm font-medium">Total amount received, previous bills first (₹)</label>
-                  <input type="number" min="0" max={previousBalance + total} step="0.01" value={splitPreviousInput} onChange={(e) => setSplitPreviousAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  <input type="number" min="0" max={previousBalance + total} step="0.01" value={splitPreviousAmount ?? String(previousBalance)} onChange={(e) => setSplitPreviousAmount(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
                   <label className="mt-3 block text-sm font-medium">Additional amount toward today’s bill (₹)</label>
-                  <input type="number" min="0" max={Math.max(0, total - Math.max(0, splitPreviousInput - previousBalance))} step="0.01" value={splitCurrentAmount ?? 0} onChange={(e) => setSplitCurrentAmount(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  <input type="number" min="0" max={Math.max(0, total - Math.max(0, splitPreviousInput - previousBalance))} step="0.01" value={splitCurrentAmount ?? "0"} onChange={(e) => setSplitCurrentAmount(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
                   <p className="mt-1 text-xs text-stone-600">The total is applied to oldest previous bills first. Any remainder pays today’s bill; the additional amount is also applied to today’s bill.</p>
                 </>
               ) : (
                 <>
                   <label className="mt-3 block text-sm font-medium">Amount paid toward today’s bill (₹)</label>
-                  <input type="number" min="0" max={total} step="0.01" value={amountCollected} onChange={(e) => setAmountPaid(Number(e.target.value) || 0)} className="mt-1 w-full rounded-lg border px-3 py-2" />
+                  <input type="number" min="0" max={total} step="0.01" value={amountPaid ?? String(total)} onChange={(e) => setAmountPaid(e.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" />
                   <div className="mt-2 flex gap-2">
-                    <button type="button" onClick={() => setAmountPaid(total)} className="flex-1 rounded-lg border px-2 py-2 text-sm font-medium">Paid in full</button>
-                    <button type="button" onClick={() => setAmountPaid(0)} className="flex-1 rounded-lg border px-2 py-2 text-sm font-medium">Pay later</button>
+                    <button type="button" onClick={() => setAmountPaid(String(total))} className="flex-1 rounded-lg border px-2 py-2 text-sm font-medium">Paid in full</button>
+                    <button type="button" onClick={() => setAmountPaid("0")} className="flex-1 rounded-lg border px-2 py-2 text-sm font-medium">Pay later</button>
                   </div>
                 </>
               )}
