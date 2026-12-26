@@ -1,7 +1,6 @@
 create extension if not exists pgcrypto;
 
--- Sequential hang-tag and bill number sources.
-create sequence if not exists public.saree_id_seq start with 1001;
+-- Sequential bill number source.
 create sequence if not exists public.invoice_id_seq start with 1;
 
 create table if not exists public.admin_users (
@@ -31,7 +30,7 @@ as $$
 $$;
 
 create table if not exists public.sarees (
-  id text primary key default ('SR-' || nextval('public.saree_id_seq')::text),
+  id text primary key,
   name text not null,
   fabric text not null,
   color_design text,
@@ -43,7 +42,16 @@ create table if not exists public.sarees (
   created_at timestamptz not null default now()
 );
 
+alter table public.sarees alter column id drop default;
+
 create index if not exists sarees_status_idx on public.sarees(status);
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('saree-images', 'saree-images', true, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update
+set public = excluded.public,
+    file_size_limit = excluded.file_size_limit,
+    allowed_mime_types = excluded.allowed_mime_types;
 
 create table if not exists public.invoices (
   id uuid primary key default gen_random_uuid(),
@@ -194,6 +202,26 @@ drop policy if exists "public published available sarees" on public.sarees;
 create policy "public published available sarees" on public.sarees
   for select to anon using (status = 'available' and is_published = true);
 
+drop policy if exists "public read saree images" on storage.objects;
+create policy "public read saree images" on storage.objects
+  for select to anon, authenticated using (bucket_id = 'saree-images');
+
+drop policy if exists "admins upload saree images" on storage.objects;
+create policy "admins upload saree images" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'saree-images' and public.is_admin());
+
+drop policy if exists "admins update saree images" on storage.objects;
+create policy "admins update saree images" on storage.objects
+  for update to authenticated
+  using (bucket_id = 'saree-images' and public.is_admin())
+  with check (bucket_id = 'saree-images' and public.is_admin());
+
+drop policy if exists "admins delete saree images" on storage.objects;
+create policy "admins delete saree images" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'saree-images' and public.is_admin());
+
 drop policy if exists "admins all invoices" on public.invoices;
 create policy "admins all invoices" on public.invoices
   for all to authenticated using (public.is_admin()) with check (public.is_admin());
@@ -239,8 +267,6 @@ grant select, insert, update, delete on public.exchanges to authenticated;
 grant select, insert, update, delete on public.invoice_exchanges to authenticated;
 grant select on public.invoice_payment_edits to authenticated;
 grant select, insert, update on public.google_sheet_settings to authenticated;
-grant usage on sequence public.saree_id_seq to authenticated;
-
 revoke execute on function public.is_admin() from public, anon;
 grant execute on function public.is_admin() to authenticated;
 

@@ -1,10 +1,17 @@
-/**
- * Converts numbers and valid saree formats to the canonical hang-tag ID.
- * @example normalizeSareeId("1042") returns "SR-1042".
- */
+/** Normalizes custom hang-tag codes while preserving their entered characters. */
 export function normalizeSareeId(input: string): string {
-  const digits = input.trim().replace(/[^0-9]/g, "");
-  return digits ? `SR-${digits}` : "";
+  return input.trim().toUpperCase();
+}
+
+/** Keeps numeric legacy hang tags searchable while allowing numeric custom codes. */
+export function sareeIdCandidates(input: string): string[] {
+  const code = normalizeSareeId(input);
+  if (!isValidSareeId(code)) return [];
+  return /^\d+$/.test(code) ? [code, `SR-${code}`] : [code];
+}
+
+export function isValidSareeId(input: string): boolean {
+  return /^[A-Z0-9._-]+$/.test(normalizeSareeId(input));
 }
 
 /**

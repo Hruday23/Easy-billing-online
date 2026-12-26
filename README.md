@@ -6,7 +6,7 @@ A mobile-first inventory, POS, returns, and public digital receipt app built wit
 
 1. Create a Supabase project.
 2. Open the SQL Editor and run `supabase/schema.sql`.
-   If the schema was already installed, run the updated file again to add payment tracking, exchanges, payment corrections, and required grants. Existing invoices are initialized as fully paid.
+   If the schema was already installed, run the updated file again to add payment tracking, exchanges, payment corrections, custom saree codes, image storage, and required policies. Existing invoices are initialized as fully paid.
 3. In Supabase Auth, create exactly one admin user with the intended login email and a strong password.
 4. Add that user's UUID and email to `admin_users`:
    ```sql
@@ -18,6 +18,10 @@ A mobile-first inventory, POS, returns, and public digital receipt app built wit
 6. The app has no signup page. `/admin/*` requires a Supabase login and a matching `admin_users` row; knowing the URL alone grants no access.
 
 Admin login credentials belong in Supabase Auth, not GitHub Secrets. Vercel cannot read GitHub Actions secrets at runtime, and putting a shared password in frontend code or public environment variables would expose it. GitHub Secrets are only used here for the non-login `APP_URL` workflow setting.
+
+## Inventory codes and photos
+
+Enter a custom saree code when adding inventory; codes are saved in uppercase as entered, without an automatic `SR-` prefix or sequence number. Existing numeric `SR-` codes remain searchable by their digits. Use **Open Camera** to capture a saree photo in the browser, or choose an image from the device. Images are stored in the public `saree-images` Supabase Storage bucket, which is created with admin upload and public read policies by `supabase/schema.sql`. Camera access requires browser permission and HTTPS (or localhost during development).
 
 ## Payments and exchanges
 

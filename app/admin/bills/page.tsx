@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { buildWhatsAppBillUrl, formatINR, normalizeSareeId } from "@/lib/format";
+import { buildWhatsAppBillUrl, formatINR, sareeIdCandidates } from "@/lib/format";
 
 /** Invoice line item returned by the joined Supabase query. */
 type Item = {
@@ -141,13 +141,13 @@ export default function BillsPage() {
     return () => { active = false; };
   }, [fetchInvoices]);
 
-  const normalizedSearch = normalizeSareeId(search);
+  const searchCodes = sareeIdCandidates(search);
   const filtered = invoices.filter((invoice) =>
     !search ||
     invoice.invoice_number.toLowerCase().includes(search.toLowerCase()) ||
     (invoice.customer_name || "").toLowerCase().includes(search.toLowerCase()) ||
     (invoice.customer_phone || "").includes(search.replace(/\D/g, "")) ||
-    invoice.invoice_items.some((item) => item.saree_id === normalizedSearch)
+    invoice.invoice_items.some((item) => searchCodes.includes(item.saree_id))
   );
 
   function openPayment(invoice: Invoice) {

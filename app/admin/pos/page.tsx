@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { normalizePhone, normalizeSareeId, formatINR, buildWhatsAppBillUrl } from "@/lib/format";
+import { normalizePhone, sareeIdCandidates, formatINR, buildWhatsAppBillUrl } from "@/lib/format";
 
 type CustomerInvoiceRecord = {
   id: string;
@@ -189,29 +189,42 @@ export default function PosPage() {
   /** Resolves a typed ID, verifies availability, and adds it to the cart. */
   async function addSaree() {
     setMessage("");
-    const id = normalizeSareeId(input);
-    if (!id) {
-      setMessage("Enter a saree number.");
+    const candidates = sareeIdCandidates(input);
+    if (!candidates.length) {
+      setMessage("Enter a saree code.");
       return;
     }
-    if (cart.some((item) => item.id === id)) {
-      setMessage(`${id} is already in this cart.`);
+    const code = candidates[0];
+    let saree: Saree | null = null;
+    for (const candidate of candidates) {
+      const { data, error } = await supabase
+        .from("sarees")
+        .select("id,name,fabric,color_design,price,image_url,status")
+        .eq("id", candidate)
+        .maybeSingle();
+      if (error) {
+        setMessage(`Could not look up ${code}: ${error.message}`);
+        return;
+      }
+      if (data) {
+        saree = data;
+        break;
+      }
+    }
+    if (!saree) {
+      setMessage(`${code} was not found.`);
       return;
     }
-    const { data, error } = await supabase
-      .from("sarees")
-      .select("id,name,fabric,color_design,price,image_url,status")
-      .eq("id", id)
-      .maybeSingle();
-    if (error || !data) {
-      setMessage(`${id} was not found.`);
+    if (cart.some((item) => item.id === saree.id)) {
+      setMessage(`${saree.id} is already in this cart.`);
       return;
     }
-    if (data.status !== "available") {
-      setMessage(`${id} is ${data.status}. It cannot be added.`);
+    if (saree.status !== "available") {
+      setMessage(`${saree.id} is ${saree.status}. It cannot be added.`);
       return;
     }
-    setCart((items) => [...items, data]);
+    const selectedSaree = saree;
+    setCart((items) => [...items, selectedSaree]);
     setInput("");
   }
 
@@ -238,16 +251,39 @@ export default function PosPage() {
       setMessage("Customer name is required for partial or pay-later sales.");
       return;
     }
-    if (paymentMethod === "Exchange" && !normalizeSareeId(oldSareeCode)) {
-      setMessage("Enter the previous saree code to exchange.");
-      return;
+    let exchangeSareeId: string | undefined;
+    if (paymentMethod === "Exchange") {
+      const candidates = sareeIdCandidates(oldSareeCode);
+      if (!candidates.length) {
+        setMessage("Enter the previous saree code to exchange.");
+        return;
+      }
+      for (const candidate of candidates) {
+        const { data, error } = await supabase
+          .from("sarees")
+          .select("id")
+          .eq("id", candidate)
+          .maybeSingle();
+        if (error) {
+          setMessage(`Could not look up ${candidate}: ${error.message}`);
+          return;
+        }
+        if (data) {
+          exchangeSareeId = data.id;
+          break;
+        }
+      }
+      if (!exchangeSareeId) {
+        setMessage(`${candidates[0]} was not found.`);
+        return;
+      }
     }
     setLoading(true);
     setMessage("");
     const { data, error } = paymentMethod === "Exchange"
       ? await supabase.rpc("complete_exchange", {
         p_idempotency_key: idempotencyKey,
-        p_old_saree_id: normalizeSareeId(oldSareeCode),
+        p_old_saree_id: exchangeSareeId ?? "",
         p_replacement_saree_ids: cart.map((item) => item.id),
         p_refund_method: exchangeRefundMethod,
       })
